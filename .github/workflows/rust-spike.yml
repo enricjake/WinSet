@@ -32,10 +32,10 @@ jobs:
         run: cargo build --release -p winset-app
 
       - name: Run headless probe (elevation, OS theme, registry round-trip, settings parse)
-        run: ./target/release/winset-spike.exe --probe
+        run: ./target/release/WinSet.exe --probe
 
       - name: Upload spike exe
         uses: actions/upload-artifact@v4
         with:
-          name: winset-spike
-          path: target/release/winset-spike.exe
+          name: winset-exe
+          path: target/release/WinSet.exe

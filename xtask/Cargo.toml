@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Release/version automation for WinSet (bump, next-tag, set-version)"
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"

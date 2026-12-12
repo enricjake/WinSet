@@ -4,6 +4,7 @@ members = [
     "crates/winset-core",
     "crates/winset-windows",
     "crates/winset-app",
+    "xtask",
 ]
 
 [workspace.package]

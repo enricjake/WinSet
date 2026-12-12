@@ -7,10 +7,10 @@ use winset_core::profile::{verify_checksum, Profile};
 use winset_core::settings::{load_settings, parse_categories, RegistryValue};
 use winset_core::theme::{resolve_theme, themes};
 
-const SETTINGS_JSON: &str = include_str!("../../../src/resources/settings.json");
+const SETTINGS_JSON: &str = include_str!("../../../data/settings.json");
 const PROFILE_PY: &str = include_str!("fixtures/profile_python_export.json");
-const GAMING_PRESET: &str = include_str!("../../../presets/gaming.preset.json");
-const BATTERY_PRESET: &str = include_str!("../../../presets/battery.preset.json");
+const GAMING_PRESET: &str = include_str!("../../../data/presets/gaming.preset.json");
+const BATTERY_PRESET: &str = include_str!("../../../data/presets/battery.preset.json");
 
 #[test]
 fn python_profile_verifies_and_parses() {
