@@ -46,7 +46,7 @@ Fine-tune every aspect of Windows with a user-friendly interface:
 1. Navigate to the **[Releases](https://github.com/enricjake/WinSet/releases)** page on GitHub.
 2. Under the **Assets** section of the latest release (e.g., v0.1.0), download `WinSet.exe`.
 3. Locate `WinSet.exe` in your Downloads folder.
-4. Right-click the file and select **Run as Administrator** (required for system modifications).
+4. Double-click `WinSet.exe` — WinSet always runs elevated, so it relaunches itself as administrator automatically (just approve the Windows UAC prompt).
 5. Start configuring your Windows experience!
 
 ### Option 2: Run from Source

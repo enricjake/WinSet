@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 # application modules (e.g. src.gui.main_window) can be imported directly.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
+
 def check_admin():
     """Check if the current process is running with administrator privileges on Windows.
 
@@ -86,12 +87,33 @@ def get_executable_path():
         return sys.executable
     return sys.executable
 
+
+# Sentinel argument appended when relaunching elevated, so the new
+# process can tell "already tried to elevate" from a fresh start and
+# refuse to loop UAC prompts forever if it is somehow still not admin.
+ELEVATED_SENTINEL = "--winset-elevated"
+
+
+def relaunch_as_admin():
+    """Relaunch this process elevated via ShellExecute 'runas'.
+
+    Returns the ShellExecuteW result: a value > 32 means success,
+    <= 32 is a ShellExecute error code (e.g. 5 = user declined the
+    Windows UAC consent prompt, which always applies).
+    """
+    exe_path = get_executable_path()
+    params = " ".join([*sys.argv, ELEVATED_SENTINEL])
+    return ctypes.windll.shell32.ShellExecuteW(None, "runas", exe_path, params, None, 1)
+
+
 def main():
     """Main entry point for the WinSet application.
 
     Performs the following steps:
     1. Creates the root Tkinter window (hidden initially).
-    2. Checks for administrator privileges; prompts user to elevate if needed.
+    2. Checks for administrator privileges; if not elevated, relaunches
+       itself as administrator automatically (no in-app confirmation;
+       the Windows UAC consent prompt itself still applies).
     3. Imports and initializes the MainWindow GUI.
     4. Starts the Tkinter event loop.
     """
@@ -101,26 +123,41 @@ def main():
     root = tk.Tk()
     root.withdraw()
 
-    # Verify that the application has administrator privileges, which are
-    # required for modifying Windows Registry and system settings.
+    # WinSet always runs elevated: modifying Windows Registry and system
+    # settings requires administrator privileges. Relaunch automatically
+    # instead of asking the user to confirm in-app first.
     if not check_admin():
-        logger.warning("Application not running as administrator")
-        result = messagebox.askyesno(
-            "Administrator Rights Required",
-            "WinSet needs administrator privileges to modify system settings.\n\n"
-            "Do you want to restart as administrator?",
-        )
-
-        if result:
-            # Relaunch the application with elevated (administrator) privileges
-            # using the Windows ShellExecute 'runas' verb.
-            logger.info("Relaunching as administrator")
-            exe_path = get_executable_path()
-            ctypes.windll.shell32.ShellExecuteW(
-                None, "runas", exe_path, " ".join(sys.argv), None, 1
+        if ELEVATED_SENTINEL in sys.argv:
+            # Already relaunched once and still not elevated — do not
+            # loop UAC prompts; tell the user and stop.
+            logger.error("Relaunched elevated but still not administrator; giving up")
+            messagebox.showerror(
+                "Administrator Rights Required",
+                "WinSet could not restart as administrator.\n\n"
+                "Please run WinSet.exe as administrator manually "
+                "(right-click → Run as administrator).",
             )
+            root.destroy()
+            sys.exit(1)
 
-        # Close the hidden root window and exit since we're either relaunching or the user declined.
+        logger.warning(
+            "Not running as administrator; relaunching elevated automatically"
+        )
+        result = relaunch_as_admin()
+        if result <= 32:
+            logger.error(f"Elevation relaunch failed (ShellExecuteW error {result})")
+            messagebox.showerror(
+                "Administrator Rights Required",
+                "WinSet could not restart as administrator "
+                f"(error {result}).\n\n"
+                "Please run WinSet.exe as administrator manually "
+                "(right-click → Run as administrator).",
+            )
+            root.destroy()
+            sys.exit(1)
+
+        logger.info("Relaunching as administrator")
+        # Close the hidden root window and exit; the elevated copy takes over.
         root.destroy()
         sys.exit(0)
 
@@ -158,7 +195,9 @@ def main():
                 # LoadImage to load the icon from file
                 LR_LOADFROMFILE = 0x0010
                 IMAGE_ICON = 1
-                hicon = ctypes.windll.user32.LoadImageW(0, icon_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE)
+                hicon = ctypes.windll.user32.LoadImageW(
+                    0, icon_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE
+                )
 
         # Set icon using Windows API for proper taskbar icon
         if hicon and hicon != 0:

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Always-admin startup**: WinSet now relaunches itself elevated automatically when started without administrator privileges, with no in-app confirmation prompt (the Windows UAC consent prompt still applies). A relaunch sentinel prevents UAC prompt loops if elevation somehow fails.
 - **Winget Apps Backup & Restore**: New "Apps (Winget)" tab (and Home quick actions) to export all Winget/Microsoft Store apps to `winget_export.json`, plus a human-readable `installed_apps_with_ids.txt`; restore via native `winget import` for JSON files or per-package installs (with `winget_reinstall_log.txt` failure logging) for text lists. Ported from the standalone `ExportApps.ps1` procedure. Import offers a check/uncheck app-selection dialog and installs the latest available versions by default (versions are no longer pinned, so backups restore cleanly on newer Windows versions; pinning remains opt-in on both export and import).
 
 ## [0.1.0] - 2026-03-15
