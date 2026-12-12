@@ -1,79 +1,172 @@
-# WinSet App Testing Guide
+# WinSet — Testing Guide (Rust)
 
-Testing an application that deeply modifies the Windows Registry and System state requires a careful approach. If done incorrectly, testing could inadvertently damage the host machine's configuration.
+How to build, test, and manually verify WinSet in its current Rust form.
+Python/pytest/PyInstaller no longer apply; that era is preserved in git history.
 
-This guide outlines how to safely and effectively test WinSet using both automated testing frameworks (Pytest) and manual QA processes.
+> **Warning — the test suite is not read-only on Windows.**
+> `winset-windows` tests and `--probe` create, read, and delete real values under
+> `HKCU\Software\WinSet\*`. They clean up after themselves, but they do write to
+> the live registry. Do not run them on a machine that must stay untouched, and
+> never run the GUI apply flows on a primary machine without a Sandbox/VM.
 
 ---
 
-## 1. Automated Testing (Pytest)
+## 1. Prerequisites
 
-We rely on Pytest to enforce internal logic correctness without touching the live Windows Registry. The overarching principle is **Mocking**. Tests should never actually apply settings or create System Restore Points on the developer's computer.
+| Requirement | Notes |
+| --- | --- |
+| Windows 10 22H2+ / Windows 11 | Product is Windows-only. |
+| Rust stable, `x86_64-pc-windows-msvc` | `rustup toolchain install stable --component rustfmt clippy` |
+| MSVC Build Tools | Workload `Microsoft.VisualStudio.Workload.VCTools` **plus** Windows SDK. Needed for the linker and for `rusqlite`'s bundled C build. |
+| PowerShell 7 | Not required to build, but the app's runner assumes `powershell.exe`. |
+| `D:` or a second volume | Only for winget backup artifacts and large test data. |
 
-### Running Tests
+Verify a working toolchain before anything else:
 
-To run the entire test suite and verify code coverage:
 ```powershell
-python -m pytest tests/ --cov=src/
+cargo --version
+rustc --version --verbose     # host: x86_64-pc-windows-msvc
 ```
 
-### Writing Safe Tests
-When writing tests for modules like `src/storage/importer.py` or `src/presets/preset_manager.py`, you **must** use Pytest's `monkeypatch` or Python's `unittest.mock.patch` to intercept calls to the `RegistryHandler` and `BackupManager`.
-
-**Example:**
-Instead of letting a preset test accidentally disable telemetry on your dev machine, use a mock:
-
-```python
-from unittest.mock import patch, MagicMock
-from src.presets.preset_manager import PresetManager
-
-@patch('src.core.registry_handler.RegistryHandler.write_value')
-def test_preset_application(mock_registry_write):
-    # Setup
-    manager = PresetManager()
-    mock_registry_write.return_value = True # Pretend the registry write succeeded
-
-    # Execution
-    success, msg, results = manager.apply_preset("gaming")
-
-    # Assertion
-    assert success is True
-    # Verify the method was called to apply a setting, but no real registry changes happened!
-    mock_registry_write.assert_called() 
-```
+If `cargo check` fails inside a dependency's *build script*, the linker is
+missing — install the VCTools workload, not more Rust components.
 
 ---
 
-## 2. Manual User Acceptance Testing (UAT)
+## 2. Automated gate
 
-To verify the compiled output, the GUI, and actual System State changes (like turning off UI Transparency), manual testing is required.
+These five commands must be green before a merge. CI runs the same set.
 
-### ⚠️ IMPORTANT: Safe Testing Sandbox ⚠️
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release --workspace
+cargo run -p winset-app -- --probe
+```
 
-**NEVER perform manual testing on your primary workstation if you are applying potentially destructive presets or importing unknown Json configurations!**
+Notes:
 
-You should test applying presets using one of the following methods:
+- `--probe` exits before the UAC relaunch in `main.rs`, so it is safe headless.
+  It round-trips `ProbeDword` / `ProbeSz` and deletes
+  `HKCU\Software\WinSet\RustPhase2Probe`.
+- `cargo test --workspace` is the only suite CI's PR job needs; fmt, clippy,
+  release build, and the probe were added in the Phase 0 gates.
+- The release binary is `target/release/WinSet.exe`. The package is
+  `winset-app`; there is no `winset-app.exe`.
 
-**Method A: Windows Sandbox (Recommended)**
-Windows Sandbox provides a disposable, clean Windows environment that resets entirely when closed. 
-1. Open the Start Menu and search for **Windows Sandbox**. (Enable it via "Turn Windows features on or off" if missing).
-2. Copy the compiled `dist/WinSet.exe` executable and paste it directly onto the Sandbox desktop.
-3. Run `WinSet.exe` (approve the UAC Admin prompt).
-4. Apply the *Developer Mode* or *Performance* preset.
-5. Verify the changes (e.g., Hidden files are now visible, minimize animations are gone).
-6. Simply close the Sandbox to instantly undo all changes.
+### Data-compatibility assertions
 
-**Method B: Virtual Machines (Hyper-V / VirtualBox)**
-If you need to test Windows Restarts (because some settings like *Disable Telemetry* require a reboot to take effect), use a Virtual Machine with snapshot capability.
-1. Boot up a clean Windows 10/11 VM.
-2. Create a "Pre-Winset" snapshot.
-3. Run `WinSet.exe` and push settings.
-4. Restart the VM.
-5. Verify changes applied successfully across reboots.
-6. Restore the "Pre-Winset" VM snapshot to return to a clean testing state.
+`crates/winset-core/tests/compatibility.rs` is the contract guard. It must keep
+reporting:
 
-### Using the Release Artifact
-Always do your final manual testing using the exact artifact that users run.
-1. Compile the project via `python scripts/build_exe.py`.
-2. Move `/dist/WinSet.exe` completely out of the project folder (e.g., to your Desktop or a VM).
-3. Ensure the app still runs, UI buttons work, and Presets correctly map and load without throwing "Missing File" exceptions (the preset JSONs must be internally bundled by Pyinstaller).
+| Assertion | Expected |
+| --- | --- |
+| `settings.json` raw entries | 241 |
+| Loaded settings | 236 |
+| Categories | 10 |
+| Golden profile re-export | byte-identical checksum (`profile_python_export.json`) |
+| Built-in presets | all parse; `battery.preset.json` keeps its stale checksum unenforced |
+
+Any failure here is a format break, not a test bug. Do not "fix" the battery
+preset.
+
+---
+
+## 3. Disposable environment
+
+The app writes the real registry and may create restore points, so verification
+happens outside the primary machine.
+
+1. Use a Windows Sandbox instance or a disposable VM snapshot.
+2. Copy `target/release/WinSet.exe` into the environment.
+3. Run elevated, accept UAC, confirm no console window and no duplicate window.
+4. Apply one harmless setting (e.g. Developer Mode), verify with `regedit` or the
+   History tab, then revert from History.
+5. Discard the environment. Do not reuse it for a second session.
+
+If the primary host has virtualization deliberately disabled, do not enable it
+for QA; use a secondary machine's Sandbox instead.
+
+---
+
+## 4. Screenshot matrix
+
+Capture before UI work starts and after each UI phase.
+
+| Axis | Values |
+| --- | --- |
+| Window size | 900×600 (minimum), 1100×750 (default), maximized |
+| Scaling | 100%, 150%, 200% |
+| Theme | light, dark |
+| Tabs | Home, Manual, Presets, Apps, History |
+
+Store them outside the repo or in a git-ignored folder; do not commit large PNGs.
+
+---
+
+## 5. Manual QA checklist
+
+Run in the Sandbox/VM, light and dark, at minimum and default size.
+
+**Startup / shell**
+- [ ] Unelevated launch raises UAC, parent exits, exactly one window remains
+- [ ] Theme follows Windows on first run; toggle persists across restart
+- [ ] Window is resizable; no control clipped at 900×600
+
+**Manual tab**
+- [ ] Search focus, filtering, expand/collapse behave
+- [ ] Long names/descriptions wrap instead of clipping
+- [ ] Apply per row changes the registry (spot-check `regedit` or History)
+- [ ] A setting with no current value does **not** write the literal `"N/A"`
+- [ ] Refresh after an external change does not leave a stale slider value
+
+**Presets tab**
+- [ ] Cards form a readable grid at 900px and 1100px, both themes
+- [ ] Applying a preset writes the expected values
+- [ ] Custom preset wizard: both steps complete, file lands in
+      `%USERPROFILE%\Documents\WinSet\presets` and reappears after restart
+- [ ] "Open presets folder" actually opens Explorer
+
+**Profiles**
+- [ ] Export → import round-trip, including non-ASCII and binary values
+- [ ] Import selection dialog opens, groups, and closes via X, Esc, and Cancel
+
+**History**
+- [ ] Applied change appears with the correct old → new values
+- [ ] Revert restores the previous value
+- [ ] Reverting a value that did not previously exist deletes it
+- [ ] Long values are readable (wrapped or in a detail pane)
+
+**Apps (winget)**
+- [ ] Export produces JSON/TXT; import selection dialog lists correct sources
+- [ ] Large output does not hang the app (pipe draining)
+- [ ] Reinstall log is written and opens
+
+**Failure paths**
+- [ ] Non-admin launch, registry access denied, winget missing, invalid profile,
+      invalid value — each shows a message and does not silently no-op
+
+**Keyboard**
+- [ ] Tab order is sane; Esc closes every dialog; search focus shortcut works
+
+---
+
+## 6. Performance baseline
+
+Record once per phase; no benchmark harness until a regression is suspected.
+
+- Time to first frame
+- Time to populate current values (236 synchronous reads in `WinSetApp::new`)
+- Search keystroke latency
+- Scroll smoothness at 236 rows
+- Winget import progress responsiveness
+
+---
+
+## 7. Release gate
+
+See `docs/STRATEGIC_PLAN.md` Appendix B. Summary: the five automated commands,
+a Sandbox smoke run, the compatibility assertions, screenshots at both sizes,
+and a CHANGELOG/release note entry. Merge to `main` only when all are true — a
+`main` push publishes a prerelease.
