@@ -32,6 +32,10 @@
 | 🔋 **Battery Saver** | Extend laptop battery life automatically |
 | 📺 **Media Center** | Keep system awake, optimize for media playback |
 
+### 🌗 **Light & Dark Mode**
+- Fluent-inspired layered palette (neutral canvas, surface cards, single accent) with a modern header bar
+- Follows your Windows app theme on first run; toggle anytime from the header bar — your choice is remembered
+
 ### 🎛️ **Manual Configuration**
 Fine-tune every aspect of Windows with a user-friendly interface:
 - 🎨 **System Appearance** - Themes, colors, wallpaper, icons
@@ -68,3 +72,8 @@ PyInstaller **cannot cross-compile** — it only builds for the host OS, so
 - **Via GitHub Actions:** push to `main`, or manually run the
   "CI & Release" workflow — it builds on `windows-latest` and attaches
   `dist/WinSet.exe` to a draft release
+
+Release tags **auto-increment by +0.0.1 patch** on each CI release
+(derived from the latest release tag; `src/version.py` in the repo is
+only changed when you bump it yourself with
+`python scripts/build_exe.py --bump-only patch`).

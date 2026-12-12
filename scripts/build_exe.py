@@ -3,9 +3,21 @@ Build script for WinSet — packages the app into a standalone Windows .exe
 using PyInstaller.
 
 Usage:
-    python scripts/build_exe.py
+    python scripts/build_exe.py                     # build (Windows only)
+    python scripts/build_exe.py --bump patch        # bump version, then build
+    python scripts/build_exe.py --bump-only patch   # bump src/version.py and exit
+    python scripts/build_exe.py --set-version 0.0.7-alpha
+    python scripts/build_exe.py --compute-next-version v0.0.6-alpha ...
+
+Version auto-increment: ``--bump`` increments the requested component
+of VERSION in src/version.py (patch by +0.0.1) before building. CI
+instead derives the next release version from the latest existing
+release tag via ``--compute-next-version`` and writes it back with
+``--set-version``, so consecutive releases never reuse a tag.
 """
 
+import argparse
+import re
 import subprocess  # For spawning the PyInstaller process as a child process
 import sys  # For sys.executable (the current Python interpreter path) and sys.exit (clean exit with status codes)
 import shutil  # For shutil.rmtree — recursively deletes directories (used to clean build artefacts)
@@ -21,6 +33,124 @@ import importlib.util  # For importlib.util.find_spec — checks whether a modul
 # .parent gives the 'scripts' directory; .parent.parent gives the project root.
 # All other paths in this file are derived from PROJECT_ROOT.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+VERSION_FILE = PROJECT_ROOT / "src" / "version.py"
+
+_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(-.+)?$")
+_VERSION_LINE_RE = re.compile(r'VERSION\s*=\s*"([^"]+)"')
+
+
+def parse_version(version):
+    """Parse 'vX.Y.Z[-suffix]' into ((major, minor, patch), suffix).
+
+    Raises ValueError for anything that is not X.Y.Z with an optional
+    leading ``v`` and optional ``-suffix`` (e.g. ``-alpha``).
+    """
+    match = _VERSION_RE.match(str(version).strip())
+    if not match:
+        raise ValueError(f"Invalid version: {version!r} (expected X.Y.Z[-suffix])")
+    numbers = tuple(int(match.group(i)) for i in (1, 2, 3))
+    return numbers, match.group(4) or ""
+
+
+def format_version(numbers, suffix=""):
+    """Render ((major, minor, patch), suffix) back to a version string."""
+    major, minor, patch = numbers
+    return f"{major}.{minor}.{patch}{suffix}"
+
+
+def bump_version(version, part="patch"):
+    """Increment one component of a version, preserving any suffix.
+
+    patch: 0.0.6-alpha -> 0.0.7-alpha
+    minor: 0.0.6-alpha -> 0.1.0-alpha   (patch resets to 0)
+    major: 0.0.6-alpha -> 1.0.0-alpha   (minor and patch reset to 0)
+    """
+    (major, minor, patch), suffix = parse_version(version)
+    if part == "patch":
+        patch += 1
+    elif part == "minor":
+        minor += 1
+        patch = 0
+    elif part == "major":
+        major += 1
+        minor = 0
+        patch = 0
+    else:
+        raise ValueError(f"Invalid bump part: {part!r}")
+    return format_version((major, minor, patch), suffix)
+
+
+def latest_version(tags):
+    """Return the highest semver in an iterable of tag names, or None.
+
+    Non-semver tags are ignored; a leading ``v`` is optional.
+    """
+    best = None
+    for tag in tags or []:
+        try:
+            numbers, suffix = parse_version(tag)
+        except ValueError:
+            continue
+        candidate = format_version(numbers, suffix)
+        if best is None or numbers > parse_version(best)[0]:
+            best = candidate
+    return best
+
+
+def next_release_version(current_version, tags):
+    """Compute the next release version from the file version + tags.
+
+    This is what makes consecutive CI releases auto-increment by
+    +0.0.1 (patch) instead of overwriting the previous release:
+
+    * No usable tags      -> the current file version, unchanged.
+    * File ahead of tags  -> the file version (someone bumped it
+      manually ahead of the latest release), unchanged.
+    * Tags at/astride file -> latest tag bumped by one patch
+      (suffix preserved, e.g. v0.0.6-alpha -> 0.0.7-alpha).
+    """
+    current_numbers, current_suffix = parse_version(current_version)
+    latest = latest_version(tags)
+    if latest is None:
+        return format_version(current_numbers, current_suffix)
+    latest_numbers, latest_suffix = parse_version(latest)
+    if latest_numbers < current_numbers:
+        return format_version(current_numbers, current_suffix)
+    return bump_version(latest, "patch")
+
+
+def read_current_version(version_file=None):
+    """Read the VERSION string from src/version.py (or a given file)."""
+    path = Path(version_file) if version_file else VERSION_FILE
+    match = _VERSION_LINE_RE.search(path.read_text(encoding="utf-8"))
+    if not match:
+        raise ValueError(f'No VERSION = "..." line found in {path}')
+    return match.group(1)
+
+
+def write_version(new_version, version_file=None):
+    """Write ``new_version`` into src/version.py, validating its format.
+
+    Also keeps the MAJOR/MINOR/PATCH annotation comments in sync.
+    Returns the validated version string (without any leading ``v``).
+    """
+    numbers, suffix = parse_version(new_version)
+    clean = format_version(numbers, suffix)
+    path = Path(version_file) if version_file else VERSION_FILE
+    text = path.read_text(encoding="utf-8")
+    text, count = _VERSION_LINE_RE.subn(f'VERSION = "{clean}"', text)
+    if count != 1:
+        raise ValueError(f"Expected exactly one VERSION line in {path}, found {count}")
+    for label, value in zip(("MAJOR", "MINOR", "PATCH"), numbers):
+        text = re.sub(rf"({label} )\(\d+\)", rf"\g<1>({value})", text, count=1)
+    path.write_text(text, encoding="utf-8")
+    return clean
+
+
+def bump_version_file(part="patch", version_file=None):
+    """Bump VERSION in src/version.py by one component; return it."""
+    current = read_current_version(version_file)
+    return write_version(bump_version(current, part), version_file)
 
 
 def expected_executable_name(platform_name=None):
@@ -201,14 +331,66 @@ def build():
     print(f"Build complete — output is in {output_path}")
 
 
-# Entry point: executed only when this script is run directly,
-# not when it is imported as a module by another script.
-if __name__ == "__main__":
-    # Fail fast on non-Windows hosts, before wiping dist/: a build
-    # here could only ever produce a non-.exe host binary.
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Build WinSet.exe with PyInstaller.")
+    parser.add_argument(
+        "--bump",
+        choices=("patch", "minor", "major"),
+        help="Increment VERSION in src/version.py before building (+0.0.1 for patch).",
+    )
+    parser.add_argument(
+        "--bump-only",
+        choices=("patch", "minor", "major"),
+        metavar="PART",
+        help="Bump VERSION and exit without building (works on any OS).",
+    )
+    parser.add_argument(
+        "--set-version",
+        metavar="VERSION",
+        help="Write VERSION (X.Y.Z[-suffix]) into src/version.py and exit.",
+    )
+    parser.add_argument(
+        "--compute-next-version",
+        nargs="*",
+        metavar="TAG",
+        help="Print the next auto-incremented release version given "
+        "existing release tags, and exit (used by CI).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+
+    # Version-only modes first: they must work on any OS (CI computes
+    # the next tag before the Windows build; developers may bump from
+    # a non-Windows checkout).
+    if args.compute_next_version is not None:
+        print(next_release_version(read_current_version(), args.compute_next_version))
+        return 0
+    if args.set_version:
+        print(write_version(args.set_version))
+        return 0
+    if args.bump_only:
+        print(bump_version_file(args.bump_only))
+        return 0
+
+    # Fail fast on non-Windows hosts, before wiping dist/ or bumping:
+    # a build here could only ever produce a non-.exe host binary.
     platform_error = check_build_platform()
     if platform_error:
         print(platform_error)
         sys.exit(1)
-    clean_dist()  # Step 1 — wipe out any previous build outputs
-    build()  # Step 2 — run PyInstaller to create the new exe
+
+    if args.bump:
+        print(f"Bumped version to {bump_version_file(args.bump)}")
+
+    clean_dist()  # Wipe out any previous build outputs
+    build()  # Run PyInstaller to create the new exe
+    return 0
+
+
+# Entry point: executed only when this script is run directly,
+# not when it is imported as a module by another script.
+if __name__ == "__main__":
+    sys.exit(main())

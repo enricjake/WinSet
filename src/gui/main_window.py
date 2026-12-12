@@ -54,6 +54,12 @@ from src.apps.winget_manager import (  # Backup/restore installed apps via winge
     load_installed_list,
     load_winget_export,
 )
+from src.gui.theme import (  # Light/dark palettes + preference persistence
+    THEMES,
+    load_theme_preference,
+    resolve_theme,
+    save_theme_preference,
+)
 from src.models.setting import (
     RegistrySetting,
     SettingCategory,
@@ -70,7 +76,7 @@ class MainWindow:
 
     Attributes:
         root: The root Tkinter window instance.
-        bg_color / fg_color / accent_color / border_color:
+        bg_color / fg_color / self.accent_color / border_color:
             Dark-mode colour palette used throughout the UI.
         notebook: The ttk.Notebook that hosts the four main tabs.
         *_frame: Individual tab frames (home, presets, manual, history).
@@ -93,14 +99,19 @@ class MainWindow:
         """
         from src.version import VERSION  # Lazy import to avoid circular deps
 
+        self._app_version = VERSION
         self.root = root
         self.root.title(f"WinSet - v{VERSION} - Windows Configuration Toolkit")
 
-        # ── Theme colours (set properly in _setup_ui) ────────────────────
+        # ── Theme colours (set properly in _setup_ui via _set_palette) ───
         self.bg_color: str = ""
         self.fg_color: str = ""
         self.accent_color: str = ""
         self.border_color: str = ""
+        self.theme_name: str = "dark"
+        self._ttk_style = None
+        self._themed_bg_widgets: list = []
+        self.theme_toggle_button = None
 
         # ── Widget references (created in _setup_ui / tab builders) ──────
         self.main_frame: ttk.Frame
@@ -190,75 +201,153 @@ class MainWindow:
         for var in self.category_vars.values():
             var.set(False)
 
-    def _setup_ui(self):
-        """Build the full application UI: theme, notebook, and all four tabs.
+    # ── Theme (light/dark) ─────────────────────────────────────────────────
+    # Palettes live in src/gui/theme.py (Fluent-inspired layered surfaces:
+    # neutral canvas + surface cards + one accent). The initial theme is
+    # the saved preference, else the Windows app theme, else dark.
 
-        Steps:
-        1. Select the Tkinter 'clam' theme (falls back to 'default' on error).
-        2. Define a dark-mode colour palette inspired by Windows 11 Fluent Design.
-        3. Configure ttk styles for every widget type (buttons, labels, tabs, etc.).
-        4. Create the main notebook with four tabs: Home, Presets, Manual, History.
-        5. Delegate to per-tab builder methods (_create_*_tab).
-        """
-        # ── Theme selection ──────────────────────────────────────────────
-        style = ttk.Style()
+    def _theme_settings_path(self):
+        """Path of the JSON file holding the user's theme preference."""
+        base = os.getenv("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "WinSet" / "ui_settings.json"
+
+    def _initial_theme_name(self):
+        """Resolve the startup theme: saved pref > Windows setting > dark."""
+        saved = load_theme_preference(self._theme_settings_path())
+        system_light = None
         try:
-            style.theme_use("clam")  # Best cross-platform dark-mode support
+            system_light = self.registry_handler.read_value(
+                "HKEY_CURRENT_USER",
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme",
+            )
         except Exception:
+            system_light = None
+        return resolve_theme(saved, system_light)
+
+    def _set_palette(self, theme_name):
+        """Load a palette from THEMES into self.*_color attributes."""
+        palette = THEMES[theme_name]
+        self.theme_name = theme_name
+        for key, value in palette.items():
+            setattr(self, f"{key}_color", value)
+
+    def _register_bg_widget(self, widget):
+        """Track a tk widget whose background follows the theme canvas."""
+        if widget not in self._themed_bg_widgets:
+            self._themed_bg_widgets.append(widget)
+
+    def _update_theme_toggle_button(self):
+        """Label the header toggle with the mode it switches to."""
+        if not getattr(self, "theme_toggle_button", None):
+            return
+        try:
+            self.theme_toggle_button.configure(
+                text="☀️ Light mode" if self.theme_name == "dark" else "🌙 Dark mode"
+            )
+        except Exception:
+            pass
+
+    def _toggle_theme(self):
+        """Switch between light and dark mode."""
+        self._apply_theme("light" if self.theme_name == "dark" else "dark")
+
+    def _apply_theme(self, theme_name):
+        """Apply a theme live: restyle ttk, repaint canvases, rebuild tabs.
+
+        Static ttk widgets follow the styles automatically. Widgets
+        with explicit tk backgrounds are repainted via the registry of
+        themed widgets, preset cards/manual rows are rebuilt (search
+        text and expansion state are preserved), and the history
+        treeview is restyled and refreshed.
+        """
+        self._set_palette(theme_name)
+        save_theme_preference(self._theme_settings_path(), theme_name)
+        if self._ttk_style is not None:
+            self._configure_styles(self._ttk_style)
+        self.root.configure(bg=self.bg_color)
+        for widget in list(self._themed_bg_widgets):
             try:
-                style.theme_use("default")  # Fallback if 'clam' unavailable
+                if widget.winfo_exists():
+                    widget.configure(bg=self.bg_color)
             except Exception:
-                pass  # Last resort: keep whatever theme is already active
+                pass
+        self._update_theme_toggle_button()
+        if hasattr(self, "history_tree"):
+            self._configure_history_tree_style()
+            self._refresh_history_tab()
+        if hasattr(self, "presets_frame"):
+            self._refresh_presets_tab()
+        if hasattr(self, "manual_scrollable"):
+            self.refresh_manual_config()
 
-        # ── Dark-mode colour palette (Windows 11 Fluent Design inspired) ─
-        bg_color = "#0f1117"  # Deep charcoal background
-        fg_color = "#e8eaf0"  # Off-white text for readability
-        accent_color = "#4fc3f7"  # Electric blue accent
-        border_color = "#1e2130"  # Subtle border/divider
-        tab_bg = "#1a1d2e"  # Darker tab background (unselected)
-        tab_selected = "#0f1117"  # Match main background when selected
-
-        # Store colours as instance attributes for use in other methods
-        self.bg_color = bg_color
-        self.fg_color = fg_color
-        self.accent_color = accent_color
-        self.border_color = border_color
-
-        # ── ttk style configuration ─────────────────────────────────────
-        # Frames & labels
-        style.configure("TFrame", background=bg_color)
+    def _configure_history_tree_style(self):
+        """(Re)apply palette colours to the History treeview and its tags."""
+        style = ttk.Style()
         style.configure(
-            "TLabel", background=bg_color, foreground=fg_color, font=("Segoe UI", 10)
+            "Treeview",
+            background=self.surface_color,
+            foreground=self.fg_color,
+            fieldbackground=self.surface_color,
+            rowheight=35,
+            borderwidth=0,
+            font=("Segoe UI", 10),
+        )
+        style.configure(
+            "Treeview.Heading",
+            background=self.surface_alt_color,
+            foreground=self.fg_color,
+            font=("Segoe UI", 10, "bold"),
+            borderwidth=1,
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", self.accent_color)],
+            foreground=[("selected", self.accent_fg_color)],
+        )
+        if hasattr(self, "history_tree"):
+            self.history_tree.tag_configure("oddrow", background=self.surface_alt_color)
+            self.history_tree.tag_configure("evenrow", background=self.surface_color)
+
+    def _configure_styles(self, style):
+        """Configure all ttk styles from the current palette.
+
+        Called once during setup and again on every theme switch.
+        """
+        # Frames & labels
+        style.configure("TFrame", background=self.bg_color)
+        style.configure(
+            "TLabel", background=self.bg_color, foreground=self.fg_color, font=("Segoe UI", 10)
         )
         style.configure(
             "Header.TLabel",
-            background=bg_color,
+            background=self.bg_color,
             font=("Segoe UI", 20, "bold"),
-            foreground=accent_color,
+            foreground=self.accent_color,
         )
         style.configure(
             "Bold.TLabel",
-            background=bg_color,
+            background=self.bg_color,
             font=("Segoe UI", 11, "bold"),
-            foreground=fg_color,
+            foreground=self.fg_color,
         )
         style.configure(
             "Setting.TLabel",
-            background=bg_color,
+            background=self.bg_color,
             font=("Segoe UI", 11, "bold"),
-            foreground=fg_color,
+            foreground=self.fg_color,
         )
         style.configure(
             "Description.TLabel",
-            background=bg_color,
+            background=self.bg_color,
             font=("Segoe UI", 10),
-            foreground="#a0a4b8",
+            foreground=self.muted_color,
         )
 
         style.configure(
             "TButton",
-            background="#1a1d2e",
-            foreground=fg_color,
+            background=self.button_bg_color,
+            foreground=self.fg_color,
             font=("Segoe UI", 10),
             padding=8,
             borderwidth=0,
@@ -266,35 +355,38 @@ class MainWindow:
         )
         style.map(
             "TButton",
-            background=[("active", "#252840"), ("pressed", accent_color)],
-            foreground=[("pressed", "#0f1117")],
+            background=[("active", self.button_active_color), ("pressed", self.accent_color)],
+            foreground=[("pressed", self.pressed_fg_color)],
         )
 
         style.configure(
             "Accent.TButton",
-            background=accent_color,
-            foreground="#0f1117",
+            background=self.accent_color,
+            foreground=self.accent_fg_color,
             font=("Segoe UI", 10, "bold"),
             padding=8,
             borderwidth=0,
             relief="flat",
         )
         style.map(
-            "Accent.TButton", background=[("active", "#0056b3"), ("pressed", "#004085")]
+            "Accent.TButton", background=[
+                ("active", self.accent_active_color),
+                ("pressed", self.accent_pressed_color),
+            ]
         )
 
         style.configure(
             "TCheckbutton",
-            background=bg_color,
-            foreground=fg_color,
+            background=self.bg_color,
+            foreground=self.fg_color,
             font=("Segoe UI", 10),
         )
 
         style.configure(
             "TEntry",
-            fieldbackground="#1a1d2e",
-            foreground=fg_color,
-            insertcolor=fg_color,
+            fieldbackground=self.field_bg_color,
+            foreground=self.fg_color,
+            insertcolor=self.fg_color,
             borderwidth=1,
             relief="solid",
             font=("Segoe UI", 10),
@@ -302,22 +394,22 @@ class MainWindow:
 
         style.configure(
             "TLabelframe",
-            background=bg_color,
+            background=self.bg_color,
             borderwidth=1,
             relief="solid",
         )
         style.configure(
             "TLabelframe.Label",
-            background=bg_color,
-            foreground=accent_color,
+            background=self.bg_color,
+            foreground=self.accent_color,
             font=("Segoe UI", 10, "bold"),
         )
 
-        style.configure("TNotebook", background=bg_color, borderwidth=0)
+        style.configure("TNotebook", background=self.bg_color, borderwidth=0)
         style.configure(
             "TNotebook.Tab",
-            background=tab_bg,
-            foreground=fg_color,
+            background=self.tab_bg_color,
+            foreground=self.fg_color,
             padding=[24, 12],
             font=("Segoe UI", 10, "normal"),
             borderwidth=0,
@@ -327,23 +419,23 @@ class MainWindow:
         # Windows 11 style mapping with consistent padding to prevent shrinking
         style.map(
             "TNotebook.Tab",
-            background=[("selected", tab_selected), ("active", "#1e2130")],
-            foreground=[("selected", accent_color), ("active", fg_color)],
+            background=[("selected", self.tab_selected_color), ("active", self.tab_active_color)],
+            foreground=[("selected", self.accent_color), ("active", self.fg_color)],
             padding=[("selected", [24, 12]), ("active", [24, 12])],
         )
 
         style.configure(
             "TProgressbar",
-            background=accent_color,
-            troughcolor="#ffffff",
+            background=self.accent_color,
+            troughcolor=self.surface_alt_color,
             borderwidth=0,
         )
 
         style.configure(
             "TCombobox",
-            fieldbackground="#1a1d2e",
-            foreground=fg_color,
-            insertcolor=fg_color,
+            fieldbackground=self.field_bg_color,
+            foreground=self.fg_color,
+            insertcolor=self.fg_color,
             borderwidth=1,
             relief="solid",
             font=("Segoe UI", 10),
@@ -352,36 +444,80 @@ class MainWindow:
         # Modern scrollbar styling used across tabs.
         style.configure(
             "Modern.Vertical.TScrollbar",
-            background="#2a2d3e",
-            troughcolor="#0f1117",
-            bordercolor="#1e2130",
-            arrowcolor="#4fc3f7",
-            darkcolor="#2a2d3e",
-            lightcolor="#2a2d3e",
+            background=self.scrollbar_bg_color,
+            troughcolor=self.scrollbar_trough_color,
+            bordercolor=self.scrollbar_border_color,
+            arrowcolor=self.scrollbar_arrow_color,
+            darkcolor=self.scrollbar_bg_color,
+            lightcolor=self.scrollbar_bg_color,
             gripcount=0,
             width=10,
         )
         style.map(
             "Modern.Vertical.TScrollbar",
-            background=[("active", "#b8bec7"), ("pressed", "#9aa3af")],
-            arrowcolor=[("active", "#374151"), ("pressed", "#1f2937")],
+            background=[
+                ("active", self.scrollbar_active_color),
+                ("pressed", self.scrollbar_pressed_color),
+            ],
+            arrowcolor=[
+                ("active", self.scrollbar_arrow_active_color),
+                ("pressed", self.scrollbar_arrow_pressed_color),
+            ],
         )
 
         style.configure(
             "TScale",
-            background=bg_color,
-            troughcolor="#ffffff",
+            background=self.bg_color,
+            troughcolor=self.surface_alt_color,
             borderwidth=1,
             relief="solid",
         )
-        style.configure("Horizontal.TScale", background=bg_color)
+        style.configure("Horizontal.TScale", background=self.bg_color)
 
-        # Apply theme to root window background
-        self.root.configure(bg=bg_color)
+    def _setup_ui(self):
+        """Build the full application UI: theme, header bar, notebook, tabs.
 
-        # ── Main container & notebook ────────────────────────────────────
+        Steps:
+        1. Select the Tkinter 'clam' theme (falls back to 'default' on error).
+        2. Resolve and apply the light/dark palette (saved preference,
+           else the Windows app theme, else dark).
+        3. Configure ttk styles, root background and the header bar with
+           the light/dark toggle.
+        4. Create the main notebook with five tabs: Home, Presets,
+           Manual Configuration, Apps (Winget), History.
+        5. Delegate to per-tab builder methods (_create_*_tab).
+        """
+        style = ttk.Style()
+        try:
+            style.theme_use("clam")  # Best cross-platform theming support
+        except Exception:
+            try:
+                style.theme_use("default")  # Fallback if 'clam' unavailable
+            except Exception:
+                pass  # Last resort: keep whatever theme is already active
+        self._ttk_style = style
+        self._set_palette(self._initial_theme_name())
+        self._configure_styles(style)
+        self.root.configure(bg=self.bg_color)
+
+        # ── Main container, header bar & notebook ────────────────────────
         self.main_frame = ttk.Frame(self.root)
         self.main_frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
+
+        # App header bar (modern Fluent-style): title, version, theme toggle.
+        header_bar = ttk.Frame(self.main_frame)
+        header_bar.pack(fill=tk.X, pady=(0, 10))
+        ttk.Label(
+            header_bar, text="⚙ WinSet", style="Bold.TLabel", font=("Segoe UI", 13, "bold")
+        ).pack(side=tk.LEFT)
+        ttk.Label(
+            header_bar, text=f"v{self._app_version}", style="Description.TLabel"
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        self.theme_toggle_button = ttk.Button(
+            header_bar, text="", command=self._toggle_theme
+        )
+        self.theme_toggle_button.pack(side=tk.RIGHT)
+        self._update_theme_toggle_button()
 
         # Notebook widget provides the tabbed interface
         self.notebook = ttk.Notebook(self.main_frame)
@@ -433,6 +569,7 @@ class MainWindow:
         self.home_canvas = tk.Canvas(
             scroll_frame, highlightthickness=0, bg=self.bg_color
         )
+        self._register_bg_widget(self.home_canvas)
         home_scroll = ttk.Scrollbar(
             scroll_frame,
             orient="vertical",
@@ -475,8 +612,8 @@ class MainWindow:
         desc_label = ttk.Label(
             welcome_frame,
             text="Windows Configuration Toolkit\nEasily backup, restore, and optimize your Windows experience.",
+            style="Description.TLabel",
             font=("Segoe UI", 11),
-            foreground="#a0a4b8",
         )
         desc_label.pack(anchor="w", pady=(0, 15))
 
@@ -593,6 +730,7 @@ class MainWindow:
         self.presets_canvas = tk.Canvas(
             scroll_frame, highlightthickness=0, bg=self.bg_color
         )
+        self._register_bg_widget(self.presets_canvas)
         presets_scroll = ttk.Scrollbar(
             scroll_frame,
             orient="vertical",
@@ -747,33 +885,33 @@ class MainWindow:
                 col = i % 3
 
                 # Card container
-                card_outer = tk.Frame(parent_frame, bg="#1e2130", padx=1, pady=1)
+                card_outer = tk.Frame(parent_frame, bg=self.border_color, padx=1, pady=1)
                 card_outer.grid(row=row, column=col, padx=10, pady=10, sticky="nsew")
 
-                card = tk.Frame(card_outer, bg="#181b2a")
+                card = tk.Frame(card_outer, bg=self.surface_color)
                 card.pack(fill=tk.BOTH, expand=True)
 
                 accent_bar = tk.Frame(card, bg=self.accent_color, width=4)
                 accent_bar.pack(side=tk.LEFT, fill=tk.Y)
 
-                content = tk.Frame(card, bg="#181b2a", padx=15, pady=15)
+                content = tk.Frame(card, bg=self.surface_color, padx=15, pady=15)
                 content.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
                 ttk.Label(
                     content,
                     text=preset["title"],
                     font=("Segoe UI", 12, "bold"),
-                    background="#181b2a",
+                    background=self.surface_color,
                 ).pack(anchor="w", pady=(0, 5))
                 ttk.Label(
                     content,
                     text=preset["desc"],
                     wraplength=180,
-                    background="#181b2a",
-                    foreground="#a0a4b8",
+                    background=self.surface_color,
+                    foreground=self.muted_color,
                 ).pack(anchor="w", pady=(0, 15))
 
-                btn_frame = tk.Frame(content, bg="#181b2a")
+                btn_frame = tk.Frame(content, bg=self.surface_color)
                 btn_frame.pack(fill=tk.X)
                 ttk.Button(
                     btn_frame,
@@ -840,6 +978,7 @@ class MainWindow:
         self.manual_canvas = tk.Canvas(
             scroll_frame, highlightthickness=0, bg=self.bg_color
         )
+        self._register_bg_widget(self.manual_canvas)
         manual_scroll = ttk.Scrollbar(
             scroll_frame,
             orient="vertical",
@@ -848,6 +987,7 @@ class MainWindow:
         )
         # Use tk.Frame instead of ttk.Frame for proper background color
         self.manual_scrollable = tk.Frame(self.manual_canvas, bg=self.bg_color)
+        self._register_bg_widget(self.manual_scrollable)
 
         self.manual_scrollable.bind(
             "<Configure>",
@@ -1275,34 +1415,9 @@ class MainWindow:
         tree_frame = ttk.Frame(container)
         tree_frame.pack(fill=tk.BOTH, expand=True)
 
-        # Style the Treeview
-        style = ttk.Style()
-        style.configure(
-            "Treeview",
-            background="#181b2a",
-            foreground=self.fg_color,
-            fieldbackground="#181b2a",
-            rowheight=35,
-            borderwidth=0,
-            font=("Segoe UI", 10),
-        )
-        style.configure(
-            "Treeview.Heading",
-            background="#1e2130",
-            foreground=self.accent_color,
-            font=("Segoe UI", 10, "bold"),
-            borderwidth=1,
-        )
-        style.map(
-            "Treeview",
-            background=[("selected", self.accent_color)],
-            foreground=[("selected", "#0f1117")],
-        )
-
         cols = ("Timestamp", "Setting", "Old Value", "New Value")
         self.history_tree = ttk.Treeview(tree_frame, columns=cols, show="headings")
-        self.history_tree.tag_configure("oddrow", background="#1e2130")
-        self.history_tree.tag_configure("evenrow", background="#181b2a")
+        self._configure_history_tree_style()
 
         for col in cols:
             self.history_tree.heading(col, text=col)
@@ -1705,7 +1820,7 @@ class MainWindow:
 
         # Vertical guide line (muted color)
         # Aligns with the center of the triangle (approx 6px from left)
-        guide_line = tk.Frame(options_container, bg="#3a3f54", width=1)
+        guide_line = tk.Frame(options_container, bg=self.guide_color, width=1)
         guide_line.pack(side=tk.LEFT, fill=tk.Y, padx=(6, 0), pady=(0, 10))
 
         options_frame = tk.Frame(options_container, bg=bg)
@@ -1751,7 +1866,7 @@ class MainWindow:
                 options_frame,
                 text=setting.description,
                 font=("Segoe UI", 10),
-                foreground="#a0a4b8",
+                foreground=self.muted_color,
                 bg=bg,
                 wraplength=700,
                 justify=tk.LEFT,
@@ -2605,7 +2720,8 @@ class MainWindow:
             label = tk.Label(
                 tooltip,
                 text=text,
-                background="#ffffe0",
+                background=self.surface_alt_color,
+                foreground=self.fg_color,
                 relief=tk.SOLID,
                 borderwidth=1,
                 font=("Segoe UI", 9),

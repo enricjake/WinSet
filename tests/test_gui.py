@@ -102,3 +102,38 @@ class TestMainWindow:
 
         finally:
             root.destroy()  # Always destroy the root window to free resources
+
+    def test_theme_toggle_switches_palette(self):
+        """Light/dark toggle flips the palette and back."""
+        try:
+            root = tk.Tk()
+        except tk.TclError as e:
+            pytest.skip(f"Tkinter initialization failed: {e}")
+        try:
+            app = self.MainWindowClass(root)
+            assert app.theme_name in ("light", "dark")
+            first_theme = app.theme_name
+            first_bg = app.bg_color
+            app._toggle_theme()
+            assert app.theme_name != first_theme
+            assert app.bg_color != first_bg
+            assert app.theme_toggle_button is not None
+            app._toggle_theme()
+            assert app.bg_color == first_bg
+        finally:
+            root.destroy()
+
+    def test_theme_palette_has_all_colour_attributes(self):
+        """Every palette key is exposed as a *_color attribute."""
+        try:
+            root = tk.Tk()
+        except tk.TclError as e:
+            pytest.skip(f"Tkinter initialization failed: {e}")
+        try:
+            from src.gui.theme import THEMES
+
+            app = self.MainWindowClass(root)
+            for key in THEMES[app.theme_name]:
+                assert getattr(app, f"{key}_color") == THEMES[app.theme_name][key]
+        finally:
+            root.destroy()

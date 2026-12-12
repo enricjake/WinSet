@@ -62,15 +62,33 @@ jobs:
       - name: Extract Version
         id: get_version
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $input_version = "${{ github.event.inputs.version }}"
           if ($input_version -ne "") {
-              $version = $input_version
+              $version = $input_version -replace '^v', ''
               Write-Host "Using manual version: $version"
           } else {
-              $version = python -c "from src.version import VERSION; print(VERSION)"
-              Write-Host "Extracted version from code: $version"
+              # Auto-increment: next patch version after the latest
+              # existing release tag (src/version.py wins if it was
+              # manually bumped ahead of it). Logic lives in
+              # scripts/build_exe.py --compute-next-version.
+              $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
+              $tagArgs = @()
+              if ($LASTEXITCODE -eq 0 -and $tags) { $tagArgs = $tags -split "`n" | Where-Object { $_ -ne "" } }
+              $version = python scripts/build_exe.py --compute-next-version @tagArgs
+              if ($LASTEXITCODE -ne 0) {
+                $version = python -c "from src.version import VERSION; print(VERSION)"
+                Write-Host "Tag lookup/compute failed; falling back to version from code: $version"
+              } else {
+                Write-Host "Auto-incremented release version: $version"
+              }
           }
+          # Write the chosen version into the workspace copy of
+          # src/version.py so the built exe reports the same version
+          # as its release tag (the repo file itself is unchanged).
+          python scripts/build_exe.py --set-version $version
           # Ensure version starts with 'v' for the tag if it doesn't already
           if (-not $version.StartsWith("v")) { $tag = "v$version" } else { $tag = $version }
           echo "VERSION=$tag" >> $env:GITHUB_OUTPUT
