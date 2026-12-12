@@ -208,6 +208,7 @@ __marimo__/
 
 # Project-specific log files
 *.txt
+!tests/fixtures/*.txt
 log.txt
 pytest_out.txt
 test_results.txt

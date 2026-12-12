@@ -1,0 +1,4 @@
+7zip.7zip --version 26.06  # winget
+Git.Git --version 2.56.1.2  # winget
+Microsoft.PowerShell --version 7.7.1.0  # winget
+9NF8H0H7WMLT --version 8.1.969.0  # msstore
