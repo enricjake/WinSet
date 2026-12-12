@@ -15,10 +15,9 @@ fn main() {
     resource.set("ProductName", "WinSet");
     resource.set("FileVersion", &version);
     resource.set("ProductVersion", &version);
-    resource.set_version_info(
-        winresource::VersionInfo::VIFileVersion(major, minor, patch, 0),
-        winresource::VersionInfo::VIProductVersion(major, minor, patch, 0),
-    );
+    let packed = ((major as u64) << 48) | ((minor as u64) << 32) | ((patch as u64) << 16);
+    resource.set_version_info(winresource::VersionInfo::FILEVERSION, packed);
+    resource.set_version_info(winresource::VersionInfo::PRODUCTVERSION, packed);
     if let Err(e) = resource.compile() {
         println!("cargo:warning=winresource failed: {e}");
     }
