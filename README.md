@@ -1,26 +1,21 @@
 # 🪟 WinSet - Windows Configuration Toolkit
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)](https://www.microsoft.com/windows)
-[![Downloads](https://img.shields.io/github/downloads/enricjake/WinSet/total)](https://github.com/enricjake/WinSet/releases)
 
-**Never manually reconfigure Windows again!** WinSet is your all-in-one toolkit to export, import, and apply Windows settings with one-click presets.
+**Never manually reconfigure Windows again!** WinSet exports, imports, and applies Windows settings with one-click presets — now as a single native Rust executable.
 
 ## ✨ Features
 
 ### 📦 **Export & Import**
-- Full system configuration backup
-- Selective category export
-- One-click restore on new systems
-- Profile management for different scenarios
-- Checksum verification for file integrity
+- Full system configuration backup with SHA-256 checksum verification
+- Selective import — choose exactly which settings to apply
+- Compatible with profiles exported by earlier WinSet versions
 
 ### 📦 **Winget Apps Backup & Restore** (Apps tab)
-- Export every app installed through Winget/Microsoft Store to a `winget_export.json`, plus a human-readable `installed_apps_with_ids.txt` beside it. Versions are not pinned by default (pinning is opt-in) so the backup stays restorable on newer Windows versions
-- Restore on a fresh Windows install by importing that JSON natively (`winget import`), or by feeding WinSet an `installed_apps_with_ids.txt` list — packages are then installed one-by-one and failures are logged to `winget_reinstall_log.txt`
-- On import you can **check/uncheck individual apps** to add, grouped by source; the latest available version of each selected app is installed by default (pinned versions are opt-in)
-- A system restore point is created before restoring
+- Export every app installed through Winget/Microsoft Store to `winget_export.json`, plus a human-readable `installed_apps_with_ids.txt`
+- Restore by importing that JSON, or a TXT list — **check/uncheck individual apps** to add
+- Latest available versions installed by default, so backups restore cleanly on newer Windows versions
 
 ### ⚡ **One-Click Presets**
 | Preset | Description |
@@ -28,35 +23,34 @@
 | 🎮 **Gaming Mode** | Maximize FPS, disable visual effects, GPU priority |
 | 💻 **Developer Mode** | Show hidden files, enable PowerShell, dev settings |
 | 🔒 **Privacy Max** | Block telemetry, disable camera/mic, stop tracking |
-| ⚡ **Performance** | Disable animations, high performance power plan |
-| 🔋 **Battery Saver** | Extend laptop battery life automatically |
-| 📺 **Media Center** | Keep system awake, optimize for media playback |
-
-### 🌗 **Light & Dark Mode**
-- Fluent-inspired layered palette (neutral canvas, surface cards, single accent) with a modern header bar
-- Follows your Windows app theme on first run; toggle anytime from the header bar — your choice is remembered
+| ⚡ **Performance** | Disables visual effects for a snappier experience |
+| 🔋 **Battery Saver** | Preserves battery life |
 
 ### 🎛️ **Manual Configuration**
-Fine-tune every aspect of Windows with a user-friendly interface:
-- 🎨 **System Appearance** - Themes, colors, wallpaper, icons
-- 📁 **File Explorer** - Hidden files, extensions, folder options
-- 🖱️ **Taskbar & Start** - Alignment, icons, search, widgets
-- ⚡ **Power Settings** - Plans, timeouts, lid actions
-- 🔒 **Privacy Options** - Permissions, telemetry, tracking
+Fine-tune 241 settings across 10 categories — appearance, File Explorer, taskbar, power, privacy, and more — with a searchable panel. Every change is logged in History and can be reverted.
+
+### 🌗 **Light & Dark Mode**
+Follows your Windows app theme on first run; toggle anytime from the header — your choice is remembered.
+
+### 🔒 **Always Administrator**
+WinSet needs admin rights for system changes, so it relaunches itself elevated automatically on start (just approve the Windows UAC prompt).
 
 ## 🚀 Quick Start
 
 ### Option 1: Download EXE (Recommended)
-1. Navigate to the **[Releases](https://github.com/enricjake/WinSet/releases)** page on GitHub.
-2. Under the **Assets** section of the latest release (e.g., v0.1.0), download `WinSet.exe`.
-3. Locate `WinSet.exe` in your Downloads folder.
-4. Double-click `WinSet.exe` — WinSet always runs elevated, so it relaunches itself as administrator automatically (just approve the Windows UAC prompt).
-5. Start configuring your Windows experience!
+1. Go to the **[Releases](https://github.com/enricjake/WinSet/releases)** page.
+2. Download `WinSet.exe` from the latest release.
+3. Double-click it — approve the Windows UAC prompt so it can run elevated.
+4. Start configuring your Windows experience!
 
 ### Option 2: Run from Source
 ```bash
 git clone https://github.com/enricjake/WinSet.git
 cd WinSet
-pip install -r requirements.txt
-python winset.py
+cargo run --release -p winset-app
 ```
+(Windows + Rust toolchain required.)
+
+## 📜 License
+
+MIT — see [LICENSE](LICENSE).

@@ -2,7 +2,7 @@ name: CI & Release
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -12,30 +12,19 @@ permissions:
 
 jobs:
   test:
-    name: Run Unit Tests
+    name: Run Tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: 'pip'
-
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Run Tests
-        run: |
-          pytest tests/
+        run: cargo test --workspace
 
   release:
-
-    name: Build & Release Artifacts
-    # Run on push to main OR manual dispatch
+    name: Build & Release
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     needs: test
     runs-on: windows-latest
@@ -44,48 +33,30 @@ jobs:
         with:
           fetch-depth: '0'
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Extract Version
+      - name: Extract Version (auto-increment +0.0.1)
         id: get_version
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Auto-increment: next patch version after the latest
-          # existing release tag (src/version.py wins if it was
-          # manually bumped ahead of it). Logic lives in
-          # scripts/build_exe.py --compute-next-version.
           $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
           $tagArgs = @()
           if ($LASTEXITCODE -eq 0 -and $tags) { $tagArgs = $tags -split "`n" | Where-Object { $_ -ne "" } }
-          $version = python scripts/build_exe.py --compute-next-version @tagArgs
+          $version = cargo run -q -p xtask -- next-tag @tagArgs
           if ($LASTEXITCODE -ne 0) {
-            $version = python -c "from src.version import VERSION; print(VERSION)"
-            Write-Host "Tag lookup/compute failed; falling back to version from code: $version"
-          } else {
-            Write-Host "Auto-incremented release version: $version"
+            Write-Host "next-tag failed; falling back to Cargo.toml version"
+            $version = cargo run -q -p xtask -- next-tag
           }
-          # Write the chosen version into the workspace copy of
-          # src/version.py so the built exe reports the same version
-          # as its release tag (the repo file itself is unchanged).
-          python scripts/build_exe.py --set-version $version
-          # Ensure version starts with 'v' for the tag if it doesn't already
-          if (-not $version.StartsWith("v")) { $tag = "v$version" } else { $tag = $version }
+          cargo run -q -p xtask -- set-version $version
+          $tag = "v$version"
           echo "VERSION=$tag" >> $env:GITHUB_OUTPUT
           echo "Final Tag: $tag"
 
-      - name: Build Standalone EXE
-        run: |
-          python scripts/build_exe.py
+      - name: Build Release EXE
+        run: cargo build --release --workspace
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
@@ -94,7 +65,7 @@ jobs:
           name: Release ${{ steps.get_version.outputs.VERSION }}
           draft: false
           prerelease: true
-          files: dist/WinSet.exe
+          files: target/release/WinSet.exe
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

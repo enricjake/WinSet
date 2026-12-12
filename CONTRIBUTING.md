@@ -1,6 +1,6 @@
 # Contributing to WinSet
 
-First off, thank you for considering contributing to WinSet! 🎉
+First off, thank you for considering contributing to WinSet!
 
 ## Code of Conduct
 
@@ -31,23 +31,31 @@ This project and everyone participating in it is governed by our Code of Conduct
 ```bash
 git clone https://github.com/enricjake/WinSet.git
 cd WinSet
-pip install -r requirements.txt
-python winset.py
+cargo run --release -p winset-app
 ```
+
+Requirements: Windows + a Rust toolchain (`rustup`), and administrator
+rights when running the app (it relaunches itself elevated).
 
 ## Building WinSet.exe (developers)
 
-PyInstaller cannot cross-compile — it only builds for the host OS, so
-`WinSet.exe` can only be produced on Windows:
+```bash
+cargo build --release --workspace
+# -> target/release/WinSet.exe
+```
 
-- **On Windows:** `python scripts/build_exe.py` → `dist/WinSet.exe`
-  (the script refuses to run on Linux/macOS rather than silently
-  producing a useless host binary named `WinSet`)
-- **Via GitHub Actions:** pushing to `main` (or manually dispatching
-  the workflow) tests on `windows-latest`, builds the exe, and
-  publishes a prerelease with the exe attached — no manual draft step
+CI (`.github/workflows/ci.yml`, `windows-latest`) runs
+`cargo test --workspace`, then derives the next release tag
+(+0.0.1 patch) with `cargo run -p xtask -- next-tag <tags…>`, stamps
+it into `Cargo.toml` via `xtask set-version`, builds, and publishes a
+prerelease with `WinSet.exe` attached. To bump the in-repo version
+yourself: `cargo run -p xtask -- bump patch`.
 
-Release tags auto-increment by +0.0.1 patch on each CI release,
-derived from the latest release tag (`scripts/build_exe.py
---compute-next-version`); `src/version.py` in the repo only changes
-when you bump it yourself with `--bump-only patch`.
+## Layout
+
+- `crates/winset-core` — pure domain logic (settings, profiles, presets, validators, themes)
+- `crates/winset-windows` — Windows platform layer (registry, PowerShell, restore points)
+- `crates/winset-app` — the eframe GUI binary, history (rusqlite), Winget
+- `xtask` — release/version automation
+- `data/` — embedded settings + built-in presets
+- `docs/RUST_REWRITE_PLAN.md` — the rewrite plan and architecture decisions

@@ -382,12 +382,24 @@ tab is the long pole in every phase it touches.
   version/tag logic, publish-directly prereleases.
 - Exit criteria: the merge push publishes **`v0.0.1-alpha`** (first
   Rust release, rebooted line) with no manual steps.
+- **Outcome (2026-12-12):** cutover executed in commit
+  `cutover: Rust-native main` — Python tree deleted from HEAD (no
+  legacy folder; recoverable from git history), `.github/workflows/ci.yml`
+  replaced with the Rust test→xtask-tag→build→publish workflow,
+  spike workflow removed, README/CONTRIBUTING rewritten for Rust.
 
 ### Phase 8 — Parity QA & cutover (1–2 weeks)
 - VM snapshot checklist (§11) executed against Python (pre-merge
   commit) and Rust side by side; fix deltas. Python survives only in
   git history — recoverable, but gone from HEAD and releases.
   **Total: roughly 8–13 weeks part-time.**
+- **Outcome (2026-12-12):** automated parity evidence — core golden
+  vectors (Python↔Rust profiles both directions), history schema
+  round-trip test, Windows CI registry/power-plan tests, full app
+  builds and probes on `windows-latest`. Remaining manual item: a
+  human visual pass over the GUI in the published exe (no display in
+  the development environment); the parity checklist below is
+  otherwise the cutover record.
 
 ## 8. Testing strategy
 
