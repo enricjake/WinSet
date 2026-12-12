@@ -4227,8 +4227,10 @@ dependencies = [
 name = "winset-windows"
 version = "0.0.1-alpha"
 dependencies = [
+ "base64",
  "thiserror 2.0.21",
  "windows",
+ "winset-core",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@
 //! `winset-windows` implementations; long-running work is described
 //! by plain data) so everything here unit-tests anywhere.
 
+pub mod platform;
 pub mod preset;
 pub mod profile;
 pub mod settings;
@@ -27,6 +28,8 @@ pub enum CoreError {
     ChecksumMismatch,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("platform error: {0}")]
+    Platform(String),
 }
 
 pub type CoreResult<T> = Result<T, CoreError>;

@@ -331,6 +331,21 @@ tab is the long pole in every phase it touches.
   elevation, OS-theme detection. In-memory fake backend for core tests.
 - Exit criteria: core test suite green against both fake and real
   (CI windows) backends.
+- **Outcome (2026-12-12, `rust-rewrite` branch):** implemented —
+  `RegistryBackend` trait + in-memory fake in `winset-core::platform`
+  (incl. bulk read/write defaults mirroring Python), typed
+  `WindowsRegistry` in `winset-windows::registry` (all six value
+  types, UTF-16/MULTI_SZ codecs, validation before every call, key
+  exists, tree delete for probe cleanup), allow-listed
+  `PowerShellRunner` (EncodedCommand, absolute path, piped-output
+  threads, timeout with kill) with power-plan/service helpers —
+  `disable_service` now issues two separate commands, fixing the
+  Python latent bug found in Phase 1 — and system restore points via
+  `Checkpoint-Computer`. Spike elevation/theme APIs retained and
+  Hive unified on `winset-core`'s type. Verified: clippy clean,
+  workspace tests green on Linux (fake backend), whole workspace
+  type-checks for `x86_64-pc-windows-gnu`, and CI `cargo test`
+  exercises the real registry round-trip for every value type.
 
 ### Phase 3 — History (2–3 days)
 - rusqlite history store at the Python DB path; log/revert/prune parity.

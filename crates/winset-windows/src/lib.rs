@@ -1,14 +1,36 @@
-//! Phase-0 spike: the slice of the Windows platform layer the Rust
-//! rewrite depends on — elevation check/relaunch, registry DWORD
-//! read/write/delete, and the OS light-theme probe.
+//! Windows platform layer for the Rust rewrite (Phase 2): typed
+//! registry backend behind `winset_core::platform::RegistryBackend`,
+//! the allow-listed PowerShell runner, system restore points,
+//! elevation, and the OS light-theme probe.
 //!
-//! On non-Windows hosts every function is a stub returning
-//! `Unsupported`/`false`/`None`, so the workspace builds and tests
-//! anywhere; the real implementations are `#[cfg(windows)]` and are
-//! type-checked here against `x86_64-pc-windows-gnu` and exercised
-//! for real by CI on `windows-latest` (see `winset-app --probe`).
+//! On non-Windows hosts the Windows-only operations are stubs
+//! returning `Unsupported`/`false`/`None`, so the workspace builds
+//! and tests anywhere; real implementations are `#[cfg(windows)]`,
+//! type-checked against `x86_64-pc-windows-gnu` locally and exercised
+//! for real by CI on `windows-latest`.
+
+pub mod powershell;
+pub mod registry;
+pub mod system;
 
 use thiserror::Error;
+
+pub use winset_core::settings::Hive;
+pub use winset_core::settings::RegistryValue;
+
+impl From<PlatformError> for winset_core::CoreError {
+    fn from(error: PlatformError) -> Self {
+        match error {
+            PlatformError::Unsupported(msg) => winset_core::CoreError::Platform(msg),
+            PlatformError::Win32 { code, message } => {
+                winset_core::CoreError::Platform(format!("Windows error {code:#x}: {message}"))
+            }
+            PlatformError::InvalidHive(name) => {
+                winset_core::CoreError::Validation(format!("invalid registry hive: {name}"))
+            }
+        }
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum PlatformError {
@@ -25,28 +47,6 @@ fn win32_error(e: windows::core::Error) -> PlatformError {
     PlatformError::Win32 {
         code: e.code().0,
         message: e.to_string(),
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hive {
-    CurrentUser,
-    LocalMachine,
-    ClassesRoot,
-    CurrentConfig,
-    Users,
-}
-
-impl Hive {
-    pub fn from_registry_name(name: &str) -> Result<Self, PlatformError> {
-        match name {
-            "HKEY_CURRENT_USER" | "HKCU" => Ok(Self::CurrentUser),
-            "HKEY_LOCAL_MACHINE" | "HKLM" => Ok(Self::LocalMachine),
-            "HKEY_CLASSES_ROOT" | "HKCR" => Ok(Self::ClassesRoot),
-            "HKEY_CURRENT_CONFIG" | "HKCC" => Ok(Self::CurrentConfig),
-            "HKEY_USERS" | "HKU" => Ok(Self::Users),
-            other => Err(PlatformError::InvalidHive(other.to_string())),
-        }
     }
 }
 
@@ -216,7 +216,7 @@ pub fn apps_use_light_theme() -> Option<bool> {
 }
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use super::{Hive, PlatformError};
     use windows::Win32::Foundation::WIN32_ERROR;
     use windows::Win32::System::Registry::{
@@ -407,7 +407,7 @@ mod tests {
             Hive::from_registry_name("HKLM").unwrap(),
             Hive::LocalMachine
         );
-        assert!(Hive::from_registry_name("HKEY_NOPE").is_err());
+        assert!(Hive::from_registry_name("HKEY_NOPE").is_none());
     }
 
     #[cfg(not(windows))]
