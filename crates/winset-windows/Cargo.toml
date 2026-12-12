@@ -1,0 +1,12 @@
+[package]
+name = "winset-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phase-0 spike: Windows platform APIs (registry, elevation) for WinSet"
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

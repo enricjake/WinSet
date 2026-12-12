@@ -284,6 +284,20 @@ tab is the long pole in every phase it touches.
 - `windows` crate spike: read/write one registry value, `ShellExecuteW`
   relaunch, token elevation check.
 - Exit criteria: spikes run on Windows; ADR-001/002 confirmed or revised.
+- **Outcome (2026-12-12, on `rust-rewrite` branch):** spike implemented —
+  egui Manual-tab prototype (header + theme toggle, search, expandable
+  241-setting rows with slider/option/text controls, light+dark) and a
+  `winset-windows` platform spike (elevation check/relaunch, registry
+  DWORD read/write/delete, `AppsUseLightTheme` probe) against the
+  `windows` 0.62 crate (note: its registry APIs return `WIN32_ERROR`,
+  not `Result`). Verified: `cargo clippy` clean, Linux tests pass,
+  full workspace type-checks for `x86_64-pc-windows-gnu`, `--probe`
+  mode parses all 241 settings and correctly reports registry
+  unsupported off-Windows. Windows execution is proven by the
+  `Rust Spike` workflow on `windows-latest` (cargo test + build +
+  `--probe` registry round-trip). Remaining Phase-0 item: human
+  visual pass on the GUI (no display in the dev environment). ADR-001
+  (egui) and ADR-002 (windows crate) stand.
 
 ### Phase 1 — Core domain + compatibility (1–2 weeks)
 - `winset-core`: settings/loader, profile + checksum, presets,

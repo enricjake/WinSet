@@ -1,0 +1,41 @@
+name: Rust Spike
+
+# Phase-0 spike validation for the Rust rewrite (docs/RUST_REWRITE_PLAN.md).
+# Runs only on the rust-rewrite branch; the Python release workflow on
+# main is untouched and stays frozen until cutover.
+
+on:
+  push:
+    branches: [ rust-rewrite ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    name: Build & Probe (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo test (winset-windows)
+        run: cargo test -p winset-windows
+
+      - name: cargo check (workspace, Windows target, native)
+        run: cargo check --workspace
+
+      - name: Build spike exe
+        run: cargo build --release -p winset-app
+
+      - name: Run headless probe (elevation, OS theme, registry round-trip, settings parse)
+        run: ./target/release/winset-spike.exe --probe
+
+      - name: Upload spike exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: winset-spike
+          path: target/release/winset-spike.exe
