@@ -15,13 +15,49 @@ from pathlib import (
 )  # For Path-based filesystem operations (resolve, exists, parent, / operator)
 import importlib.util  # For importlib.util.find_spec — checks whether a module is installed without importing it
 
-
 # Absolute path to the root of the WinSet repository.
 # __file__ is the path of this script (scripts/build_exe.py).
 # .resolve() normalises it to an absolute path with symlinks resolved.
 # .parent gives the 'scripts' directory; .parent.parent gives the project root.
 # All other paths in this file are derived from PROJECT_ROOT.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def expected_executable_name(platform_name=None):
+    """Return the PyInstaller output filename for the given platform.
+
+    PyInstaller cannot cross-compile: it only ever builds executables
+    for the host operating system. On Windows that is ``WinSet.exe``;
+    anywhere else the output is a same-OS binary (e.g. a Linux ELF
+    named ``WinSet``) that will not run on Windows.
+    """
+    platform_name = sys.platform if platform_name is None else platform_name
+    return "WinSet.exe" if platform_name == "win32" else "WinSet"
+
+
+def check_build_platform(platform_name=None):
+    """Explain why a Windows .exe cannot be built on this platform.
+
+    Returns an error message string when the host is not Windows, or
+    None when building here will produce a real Windows executable.
+    """
+    platform_name = sys.platform if platform_name is None else platform_name
+    if platform_name == "win32":
+        return None
+    return (
+        f"Error: WinSet.exe can only be built on Windows "
+        f"(this machine is '{platform_name}').\n"
+        "PyInstaller does not cross-compile — it packages for the host "
+        "OS, so building here would produce a Linux/macOS binary that "
+        "Windows cannot run (and WinSet needs Windows-only modules "
+        "such as winreg/pywin32).\n\n"
+        "Build it one of these ways instead:\n"
+        "  1. On a Windows machine:  python scripts/build_exe.py\n"
+        "  2. Via GitHub Actions: push to main, or run the "
+        '"CI & Release" workflow manually (workflow_dispatch) —\n'
+        "     it builds on windows-latest and attaches dist/WinSet.exe "
+        "to a draft release."
+    )
 
 
 def clean_dist():
@@ -147,13 +183,32 @@ def build():
         # Propagate PyInstaller's exit code so CI systems can detect the failure.
         sys.exit(process.returncode)
 
-    # Build succeeded — report the location of the output executable.
+    # Build succeeded — verify the expected artifact actually exists
+    # before claiming success. (Printed unconditionally in the past,
+    # which reported a WinSet.exe even for a Linux ELF build.)
     # dist/WinSet.exe is the single-file bundle users can distribute.
-    print(f"Build complete — output is in {PROJECT_ROOT / 'dist' / 'WinSet.exe'}")
+    output_path = PROJECT_ROOT / "dist" / expected_executable_name()
+    if not output_path.exists():
+        dist_dir = PROJECT_ROOT / "dist"
+        found = (
+            ", ".join(p.name for p in sorted(dist_dir.iterdir()))
+            if dist_dir.exists()
+            else "(dist/ does not exist)"
+        )
+        print(f"Error: PyInstaller exited 0 but {output_path} was not created.")
+        print(f"Contents of dist/: {found}")
+        sys.exit(1)
+    print(f"Build complete — output is in {output_path}")
 
 
 # Entry point: executed only when this script is run directly,
 # not when it is imported as a module by another script.
 if __name__ == "__main__":
+    # Fail fast on non-Windows hosts, before wiping dist/: a build
+    # here could only ever produce a non-.exe host binary.
+    platform_error = check_build_platform()
+    if platform_error:
+        print(platform_error)
+        sys.exit(1)
     clean_dist()  # Step 1 — wipe out any previous build outputs
     build()  # Step 2 — run PyInstaller to create the new exe

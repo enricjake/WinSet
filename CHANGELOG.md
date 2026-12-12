@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Winget Apps Backup & Restore**: New "Apps (Winget)" tab (and Home quick actions) to export all Winget/Microsoft Store apps to `winget_export.json`, plus a human-readable `installed_apps_with_ids.txt`; restore via native `winget import` for JSON files or per-package installs (with `winget_reinstall_log.txt` failure logging) for text lists. Ported from the standalone `ExportApps.ps1` procedure. Import offers a check/uncheck app-selection dialog and installs the latest available versions by default (versions are no longer pinned, so backups restore cleanly on newer Windows versions; pinning remains opt-in on both export and import).
+
 ## [0.1.0] - 2026-03-15
 
 ### Added

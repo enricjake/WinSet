@@ -2,7 +2,7 @@
 Main window for WinSet application - Professional Configuration Tool Design.
 
 This module implements the primary graphical user interface for WinSet, providing:
-- A tabbed interface (Home, Presets, Manual Configuration, History)
+- A tabbed interface (Home, Presets, Manual Configuration, Apps (Winget), History)
 - Expandable setting rows with sliders, buttons, and text entry controls
 - Preset creation and application wizards
 - Settings import/export functionality
@@ -17,6 +17,7 @@ import tkinter as tk  # Core GUI toolkit
 from tkinter import ttk, messagebox, filedialog  # Themed widgets, dialogs, file pickers
 import sys  # System-level operations (e.g., sys.executable for restart)
 import os  # Filesystem path operations
+from pathlib import Path  # Path objects for winget export/import files
 import copy  # Deep-copy for preset configuration objects
 import threading  # Background task execution to keep UI responsive
 import time  # Time-related utilities (currently unused but reserved)
@@ -48,6 +49,11 @@ from src.core.setting_loader import (
     SettingLoader,
 )  # Parse settings.json into model objects
 from src.core.history_manager import HistoryManager  # Log changes to SQLite database
+from src.apps.winget_manager import (  # Backup/restore installed apps via winget
+    WingetManager,
+    load_installed_list,
+    load_winget_export,
+)
 from src.models.setting import (
     RegistrySetting,
     SettingCategory,
@@ -141,6 +147,14 @@ class MainWindow:
         self.powershell_handler = PowerShellHandler()
         self.setting_loader = SettingLoader()
         self.history_manager = HistoryManager()
+        self.winget_manager = WingetManager()
+        # Winget version policy: versions are NOT pinned by default.
+        # An exact version from an older backup may no longer be
+        # published, or may be incompatible with a newer Windows
+        # version, so both export (pinning) and import (using a pinned
+        # version) are opt-in. The import selection dialog owns the
+        # pinned-version choice; it defaults to installing the latest.
+        self.winget_include_versions_var = tk.BooleanVar(value=False)
         self.registry_cache: Dict[tuple, Any] = {}  # Cache for registry values to prevent UI lag
 
         # ── Category checkbox state (used in export/import dialogs) ──────
@@ -377,12 +391,14 @@ class MainWindow:
         self.home_frame = ttk.Frame(self.notebook)
         self.presets_frame = ttk.Frame(self.notebook)
         self.manual_frame = ttk.Frame(self.notebook)
+        self.apps_frame = ttk.Frame(self.notebook)
         self.history_frame = ttk.Frame(self.notebook)
 
         # Register tabs with the notebook
         self.notebook.add(self.home_frame, text="Home")
         self.notebook.add(self.presets_frame, text="Presets")
         self.notebook.add(self.manual_frame, text="Manual Configuration")
+        self.notebook.add(self.apps_frame, text="Apps (Winget)")
         self.notebook.add(self.history_frame, text="History")
 
         # Fire _on_tab_changed whenever the user switches tabs
@@ -393,6 +409,7 @@ class MainWindow:
         self._create_home_tab()
         self._create_presets_tab()
         self._create_manual_tab()
+        self._create_apps_tab()
         self._create_history_tab()
 
     def _create_home_tab(self):
@@ -484,6 +501,18 @@ class MainWindow:
             actions_frame,
             text="🔄 Create Restore Point",
             command=self.create_restore_point,
+            width=20,
+        ).pack(fill=tk.X, pady=(0, 10))
+        ttk.Button(
+            actions_frame,
+            text="📦 Backup Winget Apps",
+            command=self.export_winget_apps,
+            width=20,
+        ).pack(fill=tk.X, pady=(0, 10))
+        ttk.Button(
+            actions_frame,
+            text="📥 Restore Winget Apps",
+            command=self.import_winget_apps,
             width=20,
         ).pack(fill=tk.X, pady=(0, 10))
 
@@ -849,6 +878,379 @@ class MainWindow:
         # Populate settings once at creation to cache the list
         self.refresh_manual_config()
 
+    def _create_apps_tab(self):
+        """Build the Apps (Winget) tab: backup/restore installed apps.
+
+        Layout:
+        - Availability line showing whether winget was found.
+        - Export panel: writes winget_export.json plus a human-readable
+          installed_apps_with_ids.txt beside it, optionally pinning the
+          installed versions (--include-versions).
+        - Import panel: opens a check/uncheck selection dialog, then
+          restores a winget export .json natively, or a .txt list
+          package-by-package (failures go to winget_reinstall_log.txt
+          beside the list). Latest versions are installed by default.
+          A restore point is created before importing, like settings
+          import.
+        """
+        container = ttk.Frame(self.apps_frame)
+        container.pack(fill=tk.BOTH, expand=True, padx=25, pady=25)
+
+        ttk.Label(container, text="Installed Apps (Winget)", style="Header.TLabel").pack(
+            anchor="w", pady=(0, 10)
+        )
+        ttk.Label(
+            container,
+            text=(
+                "Back up every app installed through Winget (and the Microsoft "
+                "Store) so a fresh Windows install can be restored with one import."
+            ),
+            style="Description.TLabel",
+            wraplength=950,
+            justify=tk.LEFT,
+        ).pack(anchor="w", pady=(0, 15))
+
+        self.winget_status_label = ttk.Label(container, text="")
+        self.winget_status_label.pack(anchor="w", pady=(0, 20))
+        self._refresh_apps_tab()
+
+        export_frame = ttk.LabelFrame(container, text="Backup Apps", padding=20)
+        export_frame.pack(fill=tk.X, pady=(0, 15))
+        ttk.Checkbutton(
+            export_frame,
+            text="Pin exact installed versions (--include-versions) — "
+            "may not restore on newer Windows",
+            variable=self.winget_include_versions_var,
+        ).pack(anchor="w", pady=(0, 10))
+        ttk.Button(
+            export_frame,
+            text="📦 Export Installed Apps...",
+            command=self.export_winget_apps,
+            style="Accent.TButton",
+        ).pack(anchor="w")
+        ttk.Label(
+            export_frame,
+            text=(
+                "Writes the winget export JSON you choose, plus "
+                "installed_apps_with_ids.txt next to it."
+            ),
+            style="Description.TLabel",
+        ).pack(anchor="w", pady=(10, 0))
+
+        import_frame = ttk.LabelFrame(container, text="Restore Apps", padding=20)
+        import_frame.pack(fill=tk.X, pady=(0, 15))
+        ttk.Button(
+            import_frame,
+            text="📥 Import Apps...",
+            command=self.import_winget_apps,
+            style="Accent.TButton",
+        ).pack(anchor="w")
+        ttk.Label(
+            import_frame,
+            text=(
+                "Accepts a winget export .json or an installed_apps_with_ids.txt "
+                "list. You will be able to check/uncheck which apps to install; "
+                "the latest available version of each is installed by default. "
+                "A system restore point is created first. Failed installs "
+                "are written to winget_reinstall_log.txt beside the file."
+            ),
+            style="Description.TLabel",
+            wraplength=950,
+            justify=tk.LEFT,
+        ).pack(anchor="w", pady=(10, 0))
+
+    def _refresh_apps_tab(self):
+        """Update the Apps tab line showing whether winget is available."""
+        if not hasattr(self, "winget_status_label"):
+            return
+        if self.winget_manager.is_available:
+            self.winget_status_label.config(
+                text=f"✓ winget found: {self.winget_manager.winget_path}"
+            )
+        else:
+            self.winget_status_label.config(
+                text="✗ winget not found — install 'App Installer' from the "
+                "Microsoft Store to use app backup/restore."
+            )
+
+    def _winget_unavailable(self):
+        """Show an error if winget is missing; return True when unavailable."""
+        if self.winget_manager.is_available:
+            return False
+        messagebox.showerror(
+            "Winget Not Found",
+            "winget was not found on this system.\n\nInstall 'App Installer' "
+            "from the Microsoft Store, then try again.",
+        )
+        self._refresh_apps_tab()
+        return True
+
+    def export_winget_apps(self):
+        """Export installed apps to a winget JSON file (+ readable .txt).
+
+        Runs in a background thread (see run_async) to keep the UI
+        responsive while winget enumerates installed packages.
+        """
+        if self._winget_unavailable():
+            return
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".json",
+            filetypes=[("Winget export JSON", "*.json")],
+            initialfile="winget_export.json",
+            title="Save Winget Export",
+        )
+        if not file_path:
+            return
+
+        include_versions = self.winget_include_versions_var.get()
+
+        def task():
+            self.update_status("Exporting installed apps...", 0.3)
+            result = self.winget_manager.export_apps(
+                file_path, include_versions=include_versions
+            )
+            self.update_status("Export Complete" if result.success else "Export Failed", 1.0)
+            if result.success:
+                messagebox.showinfo(
+                    "Winget Export Complete",
+                    f"{result.message}\n\n"
+                    f"JSON: {result.output_path}\n"
+                    f"List: {result.text_path}",
+                )
+            else:
+                messagebox.showerror("Winget Export Failed", result.message)
+
+        self.run_async(task)
+
+    def import_winget_apps(self):
+        """Restore apps from a winget export .json or an installed-apps .txt.
+
+        Parses the chosen file, then opens the selection dialog so the
+        user can check/uncheck apps to add. Confirming creates a
+        restore point and installs in a background thread -- natively
+        for .json, per-package for .txt so failures land in
+        winget_reinstall_log.txt.
+        """
+        if self._winget_unavailable():
+            return
+        file_path = filedialog.askopenfilename(
+            filetypes=[
+                ("Winget export / app list", "*.json *.txt"),
+                ("Winget export JSON", "*.json"),
+                ("Installed apps list", "*.txt"),
+            ],
+            title="Import Winget Apps",
+        )
+        if not file_path:
+            return
+
+        path = Path(file_path)
+        try:
+            if path.suffix.lower() == ".json":
+                packages = load_winget_export(path)
+            elif path.suffix.lower() == ".txt":
+                packages = load_installed_list(path)
+            else:
+                messagebox.showerror(
+                    "Import Error", "Choose a .json winget export or a .txt app list."
+                )
+                return
+        except Exception as e:
+            messagebox.showerror("Import Error", f"Could not read that file:\n{e}")
+            return
+
+        if not packages:
+            messagebox.showwarning("Import Error", "No packages found in that file.")
+            return
+
+        self._show_winget_import_selection_dialog(path, packages)
+
+    def _show_winget_import_selection_dialog(self, path, packages):
+        """Let the user check/uncheck which apps from a backup to install.
+
+        Mirrors _show_import_selection_dialog for settings: packages
+        are grouped by source with a checkbox each (all checked by
+        default), plus Select All / Deselect All and a live
+        "N of M selected" count. Versions are deliberately not shown
+        or used by default -- the latest available version of each
+        selected app is installed, so the backup restores cleanly on
+        a newer Windows version; "Use pinned versions" is an opt-in.
+        Confirming hands the selection to _run_winget_import().
+        """
+        dialog = tk.Toplevel(self.root)
+        dialog.title(f"Import Apps: {path.name}")
+        dialog.geometry("640x640")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.configure(bg=self.bg_color)
+        self.center_dialog(dialog)
+
+        header = ttk.Frame(dialog, padding=15)
+        header.pack(fill=tk.X)
+        ttk.Label(header, text="Select Apps to Install", style="Header.TLabel").pack(
+            anchor="w"
+        )
+        ttk.Label(
+            header,
+            text=f"File: {path.name}",
+            style="Description.TLabel",
+        ).pack(anchor="w")
+
+        content = ttk.Frame(dialog, padding=(15, 0, 15, 15))
+        content.pack(fill=tk.BOTH, expand=True)
+
+        canvas = tk.Canvas(content, highlightthickness=0, bg=self.bg_color)
+        scrollbar = ttk.Scrollbar(
+            content, orient="vertical", command=canvas.yview,
+            style="Modern.Vertical.TScrollbar",
+        )
+        scrollable = ttk.Frame(canvas)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        window_id = canvas.create_window((0, 0), window=scrollable, anchor="nw")
+        scrollable.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.bind(
+            "<Configure>",
+            lambda e: canvas.itemconfigure(window_id, width=e.width),
+        )
+
+        def _on_wheel(event):
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        canvas.bind("<MouseWheel>", _on_wheel)
+        scrollable.bind("<MouseWheel>", _on_wheel)
+        dialog.bind("<MouseWheel>", _on_wheel)
+
+        footer = ttk.Frame(dialog, padding=15)
+        footer.pack(fill=tk.X)
+
+        count_label = ttk.Label(footer, text="")
+        count_label.pack(side=tk.RIGHT, padx=(0, 10))
+
+        def update_count(*_args):
+            selected = sum(1 for var, _pkg in vars_map.values() if var.get())
+            count_label.config(text=f"{selected} of {len(packages)} selected")
+
+        # Group by source, preserving the order sources appear in.
+        by_source = {}
+        for pkg in packages:
+            by_source.setdefault(pkg.source or "unknown", []).append(pkg)
+
+        vars_map = {}
+        for source, pkgs in by_source.items():
+            heading = (
+                "Microsoft Store (msstore)"
+                if source == "msstore"
+                else source.title()
+                if source != "unknown"
+                else "No source"
+            )
+            ttk.Label(
+                scrollable, text=heading, style="Bold.TLabel"
+            ).pack(anchor="w", pady=(10, 2), padx=5)
+            for pkg in pkgs:
+                row = ttk.Frame(scrollable)
+                row.pack(fill=tk.X, padx=15, pady=2)
+                var = tk.BooleanVar(value=True)
+                var.trace_add("write", update_count)
+                # Keyed by identity: the same id may appear per source.
+                vars_map[id(pkg)] = (var, pkg)
+                ttk.Checkbutton(row, text=pkg.package_id, variable=var).pack(
+                    anchor="w"
+                )
+        update_count()
+
+        pinned_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            footer,
+            text="Use pinned versions from the backup (default: latest)",
+            variable=pinned_var,
+        ).pack(anchor="w", pady=(0, 8))
+
+        def toggle_all(state):
+            for var, _pkg in vars_map.values():
+                var.set(state)
+
+        btn_row = ttk.Frame(footer)
+        btn_row.pack(fill=tk.X)
+        ttk.Button(btn_row, text="Select All", command=lambda: toggle_all(True)).pack(
+            side=tk.LEFT, padx=(0, 5)
+        )
+        ttk.Button(
+            btn_row, text="Deselect All", command=lambda: toggle_all(False)
+        ).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(btn_row, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT)
+
+        def apply():
+            selected = [pkg for var, pkg in vars_map.values() if var.get()]
+            if not selected:
+                messagebox.showwarning(
+                    "No Apps Selected",
+                    "Check at least one app to install.",
+                    parent=dialog,
+                )
+                return
+            ignore_versions = not pinned_var.get()
+            version_note = (
+                "the latest available version of each app will be installed"
+                if ignore_versions
+                else "the versions pinned in the backup will be installed"
+            )
+            if not messagebox.askyesno(
+                "Confirm App Restore",
+                f"Install {len(selected)} selected app(s) from {path.name}?\n\n"
+                f"• {version_note}.\n"
+                "• A system restore point will be created first.\n"
+                "• This can take a while for large lists.",
+                parent=dialog,
+            ):
+                return
+            dialog.destroy()
+            self._run_winget_import(path, selected, ignore_versions)
+
+        ttk.Button(
+            btn_row, text="Install Selected", style="Accent.TButton", command=apply
+        ).pack(side=tk.RIGHT, padx=(0, 5))
+
+    def _run_winget_import(self, path, selected_packages, ignore_versions):
+        """Create a restore point, then install the selected apps async."""
+
+        def task():
+            self.update_status("Creating Restore Point...", 0.1)
+            self.backup_manager.create_restore_point(
+                "WinSet Before Winget Import"
+            )
+
+            def progress(index, total, pkg):
+                self.update_status(
+                    f"Installing {pkg.package_id} ({index}/{total})...",
+                    0.1 + 0.9 * (index / total),
+                )
+
+            self.update_status("Importing apps...", 0.2)
+            result = self.winget_manager.import_apps(
+                path,
+                ignore_versions=ignore_versions,
+                progress_callback=progress,
+                packages=selected_packages,
+            )
+            self.update_status("Import Complete" if result.success else "Import Finished With Errors", 1.0)
+            if result.success:
+                messagebox.showinfo("Winget Import Complete", result.message)
+            else:
+                messagebox.showerror(
+                    "Winget Import Finished With Errors",
+                    f"{result.message}\n\nInstalled: {len(result.succeeded)}"
+                    f"\nFailed: {len(result.failed)}"
+                    + (f"\nLog: {result.log_path}" if result.log_path else ""),
+                )
+
+        self.run_async(task)
+
     def _create_history_tab(self):
         """Build the History tab: a treeview of all recorded setting changes.
 
@@ -1114,6 +1516,8 @@ class MainWindow:
             self.root.after(100, self._bind_home_scroll_events)
         elif "Presets" in selected_tab:
             self.root.after(100, self._bind_presets_scroll_events)
+        elif "Apps (Winget)" in selected_tab:
+            self._refresh_apps_tab()
         elif "History" in selected_tab:
             self._refresh_history_tab()
 

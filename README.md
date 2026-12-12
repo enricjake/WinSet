@@ -16,6 +16,12 @@
 - Profile management for different scenarios
 - Checksum verification for file integrity
 
+### 📦 **Winget Apps Backup & Restore** (Apps tab)
+- Export every app installed through Winget/Microsoft Store to a `winget_export.json`, plus a human-readable `installed_apps_with_ids.txt` beside it. Versions are not pinned by default (pinning is opt-in) so the backup stays restorable on newer Windows versions
+- Restore on a fresh Windows install by importing that JSON natively (`winget import`), or by feeding WinSet an `installed_apps_with_ids.txt` list — packages are then installed one-by-one and failures are logged to `winget_reinstall_log.txt`
+- On import you can **check/uncheck individual apps** to add, grouped by source; the latest available version of each selected app is installed by default (pinned versions are opt-in)
+- A system restore point is created before restoring
+
 ### ⚡ **One-Click Presets**
 | Preset | Description |
 |--------|-------------|
@@ -49,3 +55,16 @@ git clone https://github.com/enricjake/WinSet.git
 cd WinSet
 pip install -r requirements.txt
 python winset.py
+```
+
+## 🔨 Building WinSet.exe
+
+PyInstaller **cannot cross-compile** — it only builds for the host OS, so
+`WinSet.exe` can only be produced on Windows:
+
+- **On Windows:** `python scripts/build_exe.py` → `dist/WinSet.exe`
+  (the script refuses to run on Linux/macOS rather than silently
+  producing a useless host binary named `WinSet`)
+- **Via GitHub Actions:** push to `main`, or manually run the
+  "CI & Release" workflow — it builds on `windows-latest` and attaches
+  `dist/WinSet.exe` to a draft release
