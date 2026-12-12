@@ -22,8 +22,8 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: cargo test (winset-windows)
-        run: cargo test -p winset-windows
+      - name: cargo test (workspace)
+        run: cargo test --workspace
 
       - name: cargo check (workspace, Windows target, native)
         run: cargo check --workspace
