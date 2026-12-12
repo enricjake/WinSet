@@ -3,9 +3,10 @@
 **Status:** Decisions recorded 2026-12-12 (§10) · **Date:** 2026-12-12
 **Scope:** Full rewrite of WinSet (Python/Tkinter + PyInstaller) in Rust.
 This document is the plan. No Rust code exists yet.
-**Decisions:** egui spike first (Phase 0) · separate new repo for the
-Rust app (Python repo frozen as legacy) · version reboot — the new
-repo's tags restart at `v0.0.1-alpha` and auto-increment from there.
+**Decisions:** egui spike first (Phase 0) · **same repo**, restructured
+to a Rust-native layout (ADR-007) · **version reboot stands**: all
+releases, drafts and tags were deleted 2026-12-12; versioning restarts
+at `0.0.1-alpha` — treat the Rust app as what WinSet always was.
 
 ---
 
@@ -211,13 +212,18 @@ would add a runtime to manage for zero benefit here. Revisit only if
 a future feature needs real async (it won't).
 
 ### ADR-006 — Release process: Cargo is the version source of truth
-- **Version reboot:** the new repo starts its own tag line at
-  `v0.0.1-alpha`, independent of the Python repo's tags
-  (`v0.0.9-alpha` and counting over there). No continuity mapping —
-  the Rust app is a new product line that happens to share data formats.
+- **Version reboot (final):** on 2026-12-12 **all releases, drafts and
+  tags were deleted** (10 releases incl. drafts `v0.0.6/v0.0.8-alpha`
+  and 8 tag refs incl. the typo'd `v.0.0.1`). There are no surviving
+  Python-era tags to collide with. Versioning restarts at
+  `0.0.1-alpha` — as if the Rust app is what WinSet always was — then
+  auto-increments +0.0.1 patch per release via the existing rule
+  (latest release tag + patch; no releases → file version as-is).
 - `Cargo.toml` `[workspace.package] version` is the source of truth
-  from the first commit; there is no `version.py` migration because
-  the repos are separate.
+  from the first Rust commit, initialised to `0.0.1-alpha`.
+  `src/version.py` is reset to `0.0.1-alpha` in the same commit that
+  freezes Python, purely so the dead Python line also reads rebooted;
+  it is deleted at cutover (ADR-007).
 - `xtask` gains `bump`, `next-tag` (latest `gh release` tag + patch,
   same rule as today's `--compute-next-version`), and prints the exe
   path — porting `scripts/build_exe.py`'s logic, dropping PyInstaller.
@@ -226,22 +232,45 @@ a future feature needs real async (it won't).
   prerelease directly (no draft). Auto-elevation behaviour is checked
   early in `main` exactly as today, including the sentinel loop-guard.
 
-### ADR-007 — Separate repo (decided 2026-12-12)
-The Rust rewrite lives in a **new, separate GitHub repo** (name TBD,
-e.g. `winset-rust`); this Python repo is frozen as the legacy line.
+### ADR-007 — Same repo, Rust-native structure (decided 2026-12-12, revised)
+One repo. The Rust rewrite is developed on a long-lived
+**`rust-rewrite` branch** in this repo while `main` stays frozen at
+the Python cleanup commit; the Phase-7 merge to `main` performs the
+structure overhaul in one move. Target end-state layout:
+
+```
+Cargo.toml                  # workspace root (version = 0.0.1-alpha…)
+Cargo.lock
+rust-toolchain.toml
+crates/winset-core/         # pure domain logic
+crates/winset-windows/      # windows-crate platform layer
+crates/winset-app/          # binary (eframe GUI, history, winget)
+xtask/                      # bump / next-tag / release helpers
+data/                       # settings.json + built-in presets (embedded)
+docs/                       # this plan, ADRs, testing guide
+.github/workflows/ci.yml    # cargo build+test on windows-latest
+README.md                   # rewritten for the Rust app at cutover
+```
+
 Consequences, accepted deliberately:
 
-- Clean history and tags (enables the version reboot in ADR-006).
-- Compatibility (§ADR-003) becomes a cross-repo contract: golden
-  fixtures (profiles with checksums, presets, `settings.json`,
-  history DB sample, winget exports) are copied into the new repo's
-  test suite at Phase 1 and treated as frozen contracts. Changes to
-  the Python formats after the freeze are out of scope.
-- Both apps share the same on-disk data paths
+- **Python is removed, not archived**, at cutover (Phase 7):
+  `winset.py`, `src/**` (Python), `scripts/build_exe.py`,
+  PyInstaller spec/workflow all deleted from HEAD. No `legacy/`
+  folder in the Rust-native tree. The Python app remains recoverable
+  forever from pre-cutover git history (commits are never rewritten).
+- **No pushes to `main` between cleanup and cutover** — every push
+  would make the old Python workflow publish a Python exe into the
+  clean tag namespace. Rewrite work happens on `rust-rewrite`;
+  divergence risk is nil because `main` is frozen (managed by
+  cherry-picking fixes onto the branch if ever needed).
+- Compatibility (ADR-003) is in-repo: golden fixtures are generated
+  from the Python code on `main` during Phase 1 and live in
+  `crates/**/tests/fixtures/` thereafter; formats freeze at cleanup.
+- Both apps share on-disk data paths
   (`%LOCALAPPDATA%\WinSet\…`, `%USERPROFILE%\Documents\WinSet\presets`)
-  so users can A/B old and new builds on one machine.
-- The workspace layout in §4 sits at the **root of the new repo**
-  (no `rust/` prefix folder).
+  so users can A/B the last Python build (from git history if ever
+  rebuilt) and Rust builds on one machine.
 
 ## 7. Phased roadmap
 
@@ -261,8 +290,8 @@ tab is the long pole in every phase it touches.
   validators, theme palettes/preferences — ported from Python with the
   Python test fixtures as golden files (profile checksum vectors,
   preset hydration cases, validation allow/deny lists).
-- Golden fixtures are copied from the Python repo into the new repo's
-  test suite at the start of this phase and frozen (ADR-007).
+- Golden fixtures are generated from the Python code on `main` into
+  the Rust test suites at the start of this phase and frozen (ADR-007).
 - Exit criteria: Python-generated profiles/presets load and verify in
   Rust tests; Rust-exported profiles import in Python (local check).
 
@@ -299,17 +328,21 @@ tab is the long pole in every phase it touches.
   confirmations, tooltips, keyboard/search polish. Visual pass
   against the light/dark palettes.
 
-### Phase 7 — Packaging & CI cutover (3–5 days)
+### Phase 7 — Structure overhaul & CI cutover (3–5 days)
+- Merge `rust-rewrite` → `main`: delete the Python tree from HEAD
+  (`winset.py`, Python `src/`, `scripts/build_exe.py`, PyInstaller
+  workflow), promote the Cargo workspace to the root layout in
+  ADR-007, rewrite README for the Rust app.
 - `cargo build --release` in CI, icon/version resources, `xtask`
-  version/tag logic, publish-directly prereleases, README rewrite.
-- Rust becomes the release artifact; Python build retired.
-- Exit criteria: push to `main` publishes `vX.Y.Z+1-alpha` exe with no
-  manual steps, exactly as today.
+  version/tag logic, publish-directly prereleases.
+- Exit criteria: the merge push publishes **`v0.0.1-alpha`** (first
+  Rust release, rebooted line) with no manual steps.
 
 ### Phase 8 — Parity QA & cutover (1–2 weeks)
-- VM snapshot checklist (§11) executed against Python and Rust side by
-  side; fix deltas; tag `rust-v1` (or first promoted version), archive
-  Python. **Total: roughly 8–13 weeks part-time.**
+- VM snapshot checklist (§11) executed against Python (pre-merge
+  commit) and Rust side by side; fix deltas. Python survives only in
+  git history — recoverable, but gone from HEAD and releases.
+  **Total: roughly 8–13 weeks part-time.**
 
 ## 8. Testing strategy
 
@@ -338,7 +371,7 @@ tab is the long pole in every phase it touches.
 | `windows` crate FFI verbosity/unsafe bugs | Crashes/UB | Confine unsafe to `winset-windows`, SAFETY comments, token/registry wrappers tested in CI |
 | Scope creep: redesign while rewriting | Never ships | Parity checklist (§11) is the gate; polish is Phase 6+, after parity |
 | Solo-maintainer bus factor mid-rewrite | Half-migrated repo | Phases are independently shippable; Python stays releasable until Phase 8 |
-| Cross-repo fixture drift (separate repo, ADR-007) | Rust app silently breaks Python-exported profile compat | Golden fixtures copied once at Phase 1 and frozen; Python formats are bugfix-frozen, so drift can only come from Rust changes — which the golden tests catch |
+| Long-lived branch divergence / big-bang merge (ADR-007) | Painful cutover, lost fixes | `main` is frozen at cleanup so there is nothing to diverge from; phases merge incrementally into `rust-rewrite`; the Phase-7 tree move is mechanical (`git rm` Python paths, history preserved by git) |
 | Unsigned exe SmartScreen friction | User friction (already true today) | Unchanged from PyInstaller builds; code-signing evaluated post-cutover |
 
 ## 10. Decisions
@@ -347,14 +380,16 @@ Recorded 2026-12-12:
 
 - **D1. GUI framework — egui spike first.** Phase 0 prototypes the
   Manual tab in egui; Slint evaluated for a week only if egui struggles.
-- **D2. Repo layout — separate repo.** New GitHub repo for Rust;
-  this Python repo frozen as legacy (ADR-007).
-- **D3. Cutover version — reboot.** New repo tags restart at
-  `v0.0.1-alpha`, then auto-increment +0.0.1 patch per release (ADR-006).
+- **D2. Repo layout — same repo, Rust-native structure.** Work on the
+  `rust-rewrite` branch; `main` frozen at cleanup; Phase-7 merge
+  restructures the root (ADR-007).
+- **D3. Cutover version — reboot (executed).** All releases, drafts
+  and tags deleted 2026-12-12; versioning restarts at `0.0.1-alpha`
+  and auto-increments +0.0.1 patch per release (ADR-006).
 - **D4. Distribution — bare exe for now** (GitHub-release prerelease,
   as today). MSIX/NSIS + code signing deferred post-cutover.
-- **D5. Python drop date — open.** Revisit at Phase 8 parity gate;
-  until then the Python releases remain the fallback line.
+- **D5. Python drop — at Phase-7 merge** Python is removed from HEAD
+  entirely (no legacy folder); recoverable from git history only.
 
 ## 11. Parity checklist (cutover gate)
 
