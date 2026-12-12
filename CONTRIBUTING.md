@@ -31,3 +31,23 @@ This project and everyone participating in it is governed by our Code of Conduct
 ```bash
 git clone https://github.com/enricjake/WinSet.git
 cd WinSet
+pip install -r requirements.txt
+python winset.py
+```
+
+## Building WinSet.exe (developers)
+
+PyInstaller cannot cross-compile — it only builds for the host OS, so
+`WinSet.exe` can only be produced on Windows:
+
+- **On Windows:** `python scripts/build_exe.py` → `dist/WinSet.exe`
+  (the script refuses to run on Linux/macOS rather than silently
+  producing a useless host binary named `WinSet`)
+- **Via GitHub Actions:** pushing to `main` (or manually dispatching
+  the workflow) tests on `windows-latest`, builds the exe, and
+  publishes a prerelease with the exe attached — no manual draft step
+
+Release tags auto-increment by +0.0.1 patch on each CI release,
+derived from the latest release tag (`scripts/build_exe.py
+--compute-next-version`); `src/version.py` in the repo only changes
+when you bump it yourself with `--bump-only patch`.

@@ -6,11 +6,6 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Manual version tag (e.g., 0.0.5). If empty, extracts from src/version.py'
-        required: false
-        default: ''
 
 permissions:
   contents: write
@@ -65,25 +60,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $input_version = "${{ github.event.inputs.version }}"
-          if ($input_version -ne "") {
-              $version = $input_version -replace '^v', ''
-              Write-Host "Using manual version: $version"
+          # Auto-increment: next patch version after the latest
+          # existing release tag (src/version.py wins if it was
+          # manually bumped ahead of it). Logic lives in
+          # scripts/build_exe.py --compute-next-version.
+          $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          $tagArgs = @()
+          if ($LASTEXITCODE -eq 0 -and $tags) { $tagArgs = $tags -split "`n" | Where-Object { $_ -ne "" } }
+          $version = python scripts/build_exe.py --compute-next-version @tagArgs
+          if ($LASTEXITCODE -ne 0) {
+            $version = python -c "from src.version import VERSION; print(VERSION)"
+            Write-Host "Tag lookup/compute failed; falling back to version from code: $version"
           } else {
-              # Auto-increment: next patch version after the latest
-              # existing release tag (src/version.py wins if it was
-              # manually bumped ahead of it). Logic lives in
-              # scripts/build_exe.py --compute-next-version.
-              $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
-              $tagArgs = @()
-              if ($LASTEXITCODE -eq 0 -and $tags) { $tagArgs = $tags -split "`n" | Where-Object { $_ -ne "" } }
-              $version = python scripts/build_exe.py --compute-next-version @tagArgs
-              if ($LASTEXITCODE -ne 0) {
-                $version = python -c "from src.version import VERSION; print(VERSION)"
-                Write-Host "Tag lookup/compute failed; falling back to version from code: $version"
-              } else {
-                Write-Host "Auto-incremented release version: $version"
-              }
+            Write-Host "Auto-incremented release version: $version"
           }
           # Write the chosen version into the workspace copy of
           # src/version.py so the built exe reports the same version
@@ -98,12 +87,12 @@ jobs:
         run: |
           python scripts/build_exe.py
 
-      - name: Create Draft Release
+      - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_version.outputs.VERSION }}
           name: Release ${{ steps.get_version.outputs.VERSION }}
-          draft: true
+          draft: false
           prerelease: true
           files: dist/WinSet.exe
           generate_release_notes: true

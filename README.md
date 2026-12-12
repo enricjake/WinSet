@@ -60,20 +60,3 @@ cd WinSet
 pip install -r requirements.txt
 python winset.py
 ```
-
-## 🔨 Building WinSet.exe
-
-PyInstaller **cannot cross-compile** — it only builds for the host OS, so
-`WinSet.exe` can only be produced on Windows:
-
-- **On Windows:** `python scripts/build_exe.py` → `dist/WinSet.exe`
-  (the script refuses to run on Linux/macOS rather than silently
-  producing a useless host binary named `WinSet`)
-- **Via GitHub Actions:** push to `main`, or manually run the
-  "CI & Release" workflow — it builds on `windows-latest` and attaches
-  `dist/WinSet.exe` to a draft release
-
-Release tags **auto-increment by +0.0.1 patch** on each CI release
-(derived from the latest release tag; `src/version.py` in the repo is
-only changed when you bump it yourself with
-`python scripts/build_exe.py --bump-only patch`).
