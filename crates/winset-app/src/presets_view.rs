@@ -69,36 +69,48 @@ impl WinSetApp {
         // to fit overflowing content, so under-measuring would let
         // the longest description stretch its card past the others.
         let column_width = (available - spacing * (columns as f32 - 1.0)) / columns as f32;
-        let text_width = (column_width - 12.0 - 32.0 - 24.0).max(80.0);
-        let measure_height = |text: &str, font_id: eframe::egui::FontId| {
+        let text_width = (column_width - 12.0 - 32.0 - 40.0).max(80.0);
+        let measure = |text: &str, font_id: eframe::egui::FontId| {
             let job = eframe::egui::text::LayoutJob::simple(
                 text.to_string(),
                 font_id,
                 eframe::egui::Color32::WHITE,
                 text_width,
             );
-            ui.ctx()
-                .fonts_mut(|fonts| fonts.layout_job(job).rect.height())
+            ui.ctx().fonts_mut(|fonts| {
+                let galley = fonts.layout_job(job);
+                (galley.rect.height(), galley.rows.len())
+            })
         };
-        let name_height = builtin
-            .iter()
-            .chain(user.iter())
-            .map(|(_, p)| measure_height(&p.name, eframe::egui::FontId::proportional(16.0)))
-            .fold(28.0, f32::max);
-        let desc_height = builtin
-            .iter()
-            .chain(user.iter())
-            .map(|(_, p)| measure_height(&p.description, eframe::egui::FontId::proportional(14.0)))
-            .fold(17.0, f32::max);
+        let mut name_height = 28.0f32;
+        let mut desc_height = 17.0f32;
+        let mut desc_max_rows = 1usize;
+        for preset in builtin.iter().chain(user.iter()).map(|(_, p)| p) {
+            name_height =
+                name_height.max(measure(&preset.name, eframe::egui::FontId::proportional(16.0)).0);
+            let (height, rows) = measure(
+                &preset.description,
+                eframe::egui::FontId::proportional(14.0),
+            );
+            desc_height = desc_height.max(height);
+            desc_max_rows = desc_max_rows.max(rows);
+        }
         eframe::egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 crate::app::section_heading(ui, "Standard Presets", 14.0);
-                self.preset_cards(ui, &builtin, name_height, desc_height, columns);
+                self.preset_cards(
+                    ui,
+                    &builtin,
+                    name_height,
+                    desc_height,
+                    desc_max_rows,
+                    columns,
+                );
                 if !user.is_empty() {
                     ui.add_space(14.0);
                     crate::app::section_heading(ui, "Custom Presets", 14.0);
-                    self.preset_cards(ui, &user, name_height, desc_height, columns);
+                    self.preset_cards(ui, &user, name_height, desc_height, desc_max_rows, columns);
                 }
             });
     }
@@ -109,6 +121,7 @@ impl WinSetApp {
         presets: &[(String, Preset)],
         name_height: f32,
         desc_height: f32,
+        desc_max_rows: usize,
         columns: usize,
     ) {
         for chunk in presets.chunks(columns) {
@@ -148,7 +161,19 @@ impl WinSetApp {
                             eframe::egui::vec2(ui.available_width(), desc_height),
                             eframe::egui::Layout::top_down(eframe::egui::Align::LEFT),
                             |ui| {
-                                ui.add(eframe::egui::Label::new(&preset.description).wrap());
+                                // Row-capped at the tallest measured
+                                // description: the slot can never grow
+                                // past desc_height, so the button below
+                                // keeps its exact offset from the card
+                                // top and the frame margin at the bottom.
+                                let mut job = eframe::egui::text::LayoutJob::simple(
+                                    preset.description.clone(),
+                                    eframe::egui::FontId::proportional(14.0),
+                                    ui.visuals().text_color(),
+                                    ui.available_width(),
+                                );
+                                job.wrap.max_rows = desc_max_rows;
+                                ui.add(eframe::egui::Label::new(job));
                             },
                         );
                         if ui
