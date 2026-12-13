@@ -63,24 +63,30 @@ impl WinSetApp {
         let available = ui.available_width().max(240.0);
         let columns = (((available + spacing) / (240.0 + spacing)).floor() as usize).clamp(1, 3);
         let card_width = available / columns as f32;
-        let est_lines = |text: &str, px_per_char: f32, max: usize| {
-            let chars = (card_width / px_per_char).floor().max(12.0);
-            ((text.chars().count() as f32 / chars).ceil() as usize).clamp(1, max)
+        // Measure with the real font/layout engine at the actual card
+        // inner width (frame margins + scrollbar slack deducted) so
+        // wrapped heights are exact at any DPI or font.
+        let text_width = (card_width - 44.0).max(80.0);
+        let measure_height = |text: &str, font_id: eframe::egui::FontId| {
+            let job = eframe::egui::text::LayoutJob::simple(
+                text.to_string(),
+                font_id,
+                eframe::egui::Color32::WHITE,
+                text_width,
+            );
+            ui.ctx()
+                .fonts_mut(|fonts| fonts.layout_job(job).rect.height())
         };
-        let name_lines = builtin
+        let name_height = builtin
             .iter()
             .chain(user.iter())
-            .map(|(_, p)| est_lines(&p.name, 9.0, 2))
-            .max()
-            .unwrap_or(1);
-        let desc_lines = builtin
+            .map(|(_, p)| measure_height(&p.name, eframe::egui::FontId::proportional(16.0)))
+            .fold(28.0, f32::max);
+        let desc_height = builtin
             .iter()
             .chain(user.iter())
-            .map(|(_, p)| est_lines(&p.description, 7.0, 5))
-            .max()
-            .unwrap_or(1);
-        let name_height = (name_lines as f32 * 22.0).max(28.0);
-        let desc_height = desc_lines as f32 * 17.0;
+            .map(|(_, p)| measure_height(&p.description, eframe::egui::FontId::proportional(14.0)))
+            .fold(17.0, f32::max);
         eframe::egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {

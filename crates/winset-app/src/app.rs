@@ -63,6 +63,8 @@ pub struct WinSetApp {
     pub tab: Tab,
     pub status: String,
     pub busy: bool,
+    /// Mica backdrop result once attempted (None = not tried yet).
+    pub mica: Option<bool>,
     pub task_rx: Option<Receiver<TaskMsg>>,
 
     pub settings: Vec<Setting>,
@@ -211,7 +213,7 @@ pub(crate) fn card_frame(
         .fill(fill)
         .stroke(eframe::egui::Stroke::new(1.0, stroke))
         .corner_radius(eframe::egui::CornerRadius::same(8))
-        .inner_margin(14)
+        .inner_margin(16)
 }
 
 impl WinSetApp {
@@ -238,6 +240,7 @@ impl WinSetApp {
             tab: Tab::Home,
             status: "Ready".into(),
             busy: false,
+            mica: None,
             task_rx: None,
             settings,
             current,
@@ -569,8 +572,19 @@ pub fn launch_tool(tool: &str) {
     }
 }
 
+fn try_enable_mica(frame: &eframe::Frame) -> bool {
+    use raw_window_handle::HasWindowHandle;
+    let Ok(handle) = frame.window_handle() else {
+        return false;
+    };
+    let raw_window_handle::RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return false;
+    };
+    winset_windows::system::enable_mica(win32.hwnd.get())
+}
+
 impl eframe::App for WinSetApp {
-    fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
         self.drain_tasks(ui.ctx());
 
         for (key, tab) in [
@@ -588,8 +602,15 @@ impl eframe::App for WinSetApp {
             }
         }
 
-        let nav_frame =
-            eframe::egui::Frame::side_top_panel(ui.style()).fill(palette(self.dark, "surface_alt"));
+        if self.mica.is_none() {
+            self.mica = Some(try_enable_mica(frame));
+        }
+        let nav_fill = if self.mica == Some(true) {
+            eframe::egui::Color32::TRANSPARENT
+        } else {
+            palette(self.dark, "surface_alt")
+        };
+        let nav_frame = eframe::egui::Frame::side_top_panel(ui.style()).fill(nav_fill);
         eframe::egui::Panel::left("nav")
             .frame(nav_frame)
             .exact_size(188.0)
@@ -681,13 +702,24 @@ impl eframe::App for WinSetApp {
             });
         });
 
-        eframe::egui::CentralPanel::default().show(ui, |ui| match self.tab {
-            Tab::Home => self.home_view(ui),
-            Tab::Presets => self.presets_view(ui),
-            Tab::Manual => self.manual_view(ui),
-            Tab::Apps => self.apps_view(ui),
-            Tab::History => self.history_view(ui),
-        });
+        let central_frame =
+            eframe::egui::Frame::central_panel(ui.style()).fill(if self.mica == Some(true) {
+                eframe::egui::Color32::TRANSPARENT
+            } else {
+                palette(self.dark, "bg")
+            });
+        eframe::egui::CentralPanel::default()
+            .frame(central_frame)
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                match self.tab {
+                    Tab::Home => self.home_view(ui),
+                    Tab::Presets => self.presets_view(ui),
+                    Tab::Manual => self.manual_view(ui),
+                    Tab::Apps => self.apps_view(ui),
+                    Tab::History => self.history_view(ui),
+                }
+            });
 
         self.profile_import_window(ui.ctx());
         self.preset_wizard_window(ui.ctx());

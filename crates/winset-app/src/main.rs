@@ -75,6 +75,48 @@ fn run_probe() -> i32 {
     }
 }
 
+/// Prefer the native Segoe UI faces (regular/bold/italic + MDL2 icons)
+/// so text matches other Windows apps; silently keeps egui's bundled
+/// fallbacks when the files are unavailable.
+fn load_segoe_fonts(definitions: &mut eframe::egui::FontDefinitions) {
+    let fonts_dir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+        .join("Fonts");
+    let mut segoe_names: Vec<String> = Vec::new();
+    for (key, file) in [
+        ("segoe", "segoeui.ttf"),
+        ("segoe-bold", "segoeuib.ttf"),
+        ("segoe-semibold", "seguisb.ttf"),
+        ("segoe-italic", "segoeuii.ttf"),
+        ("segoe-icons", "SegoeIcons.ttf"),
+    ] {
+        if let Ok(bytes) = std::fs::read(fonts_dir.join(file)) {
+            definitions.font_data.insert(
+                key.to_string(),
+                std::sync::Arc::new(eframe::egui::FontData::from_owned(bytes)),
+            );
+            segoe_names.push(key.to_string());
+        }
+    }
+    if segoe_names.is_empty() {
+        return;
+    }
+    let family = definitions
+        .families
+        .entry(eframe::egui::FontFamily::Proportional)
+        .or_default();
+    // Segoe faces first; egui's bundled fallbacks after for emoji and
+    // any glyphs Segoe lacks.
+    let mut merged = segoe_names;
+    for name in family.iter() {
+        if !merged.contains(name) {
+            merged.push(name.clone());
+        }
+    }
+    *family = merged;
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--probe") {
@@ -95,12 +137,18 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 750.0])
-            .with_min_inner_size([900.0, 600.0]),
+            .with_min_inner_size([900.0, 600.0])
+            .with_transparent(true),
         ..Default::default()
     };
     eframe::run_native(
         "WinSet",
         options,
-        Box::new(|cc| Ok(Box::<WinSetApp>::new(WinSetApp::new(cc)))),
+        Box::new(|cc| {
+            let mut definitions = eframe::egui::FontDefinitions::default();
+            load_segoe_fonts(&mut definitions);
+            cc.egui_ctx.set_fonts(definitions);
+            Ok(Box::<WinSetApp>::new(WinSetApp::new(cc)))
+        }),
     )
 }
