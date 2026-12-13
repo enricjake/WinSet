@@ -79,33 +79,47 @@ jobs:
       - name: Extract Version (auto-increment +0.0.1)
         id: get_version
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $tags = gh release list --limit 100 --json tagName --jq '.[].tagName'
-          $tagArgs = @()
-          if ($LASTEXITCODE -eq 0 -and $tags) { $tagArgs = $tags -split "`n" | Where-Object { $_ -ne "" } }
-          $version = cargo run -q -p xtask -- next-tag @tagArgs
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "next-tag failed; falling back to Cargo.toml version"
-            $version = cargo run -q -p xtask -- next-tag
-          }
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          # Tags come from git (fetch-depth: 0), not `gh release list`: the
+          # latter silently returned nothing in runs #68/#69, so the same
+          # tag was reused and collided with the existing release.
+          $existingTags = @(git tag --list 'v*')
+          if ($LASTEXITCODE -ne 0) { throw "git tag --list failed" }
+          $version = cargo run -q -p xtask -- next-tag @existingTags
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw "xtask next-tag failed" }
           cargo run -q -p xtask -- set-version $version
+          if ($LASTEXITCODE -ne 0) { throw "xtask set-version failed" }
           $tag = "v$version"
+          if ($existingTags -contains $tag) { throw "Tag $tag already exists; refusing to reuse it" }
           echo "VERSION=$tag" >> $env:GITHUB_OUTPUT
           echo "Final Tag: $tag"
 
       - name: Build Release EXE
         run: cargo build --release --workspace
 
+      # gh CLI instead of softprops/action-gh-release@v2: in run #69 that
+      # action created a second release for v0.0.1-alpha, uploaded the asset
+      # to a stale draft of the same tag, then failed to finalize it
+      # (422 already_exists/tag_name) and died with "Too many retries."
       - name: Publish Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.get_version.outputs.VERSION }}
-          name: Release ${{ steps.get_version.outputs.VERSION }}
-          draft: false
-          prerelease: true
-          files: target/release/WinSet.exe
-          generate_release_notes: true
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = "${{ steps.get_version.outputs.VERSION }}"
+          if (-not (Test-Path target/release/WinSet.exe)) { throw "target/release/WinSet.exe not found" }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag target/release/WinSet.exe --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $tag" }
+            gh release edit $tag --draft=false --prerelease --title "Release $tag"
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed for $tag" }
+          } else {
+            gh release create $tag target/release/WinSet.exe --prerelease --title "Release $tag" --generate-notes --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $tag" }
+          }
+          gh release view $tag
