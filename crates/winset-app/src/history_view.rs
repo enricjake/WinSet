@@ -9,12 +9,16 @@ use winset_windows::registry::WindowsRegistry;
 impl WinSetApp {
     pub fn history_view(&mut self, ui: &mut eframe::egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Change History");
+            ui.add(eframe::egui::Label::new(
+                eframe::egui::RichText::new("Change History")
+                    .strong()
+                    .size(18.0),
+            ));
             ui.with_layout(
                 eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                 |ui| {
                     if ui
-                        .add_sized([92.0, 24.0], eframe::egui::Button::new("🔄 Refresh"))
+                        .add_sized([92.0, 24.0], eframe::egui::Button::new("Refresh"))
                         .clicked()
                     {
                         self.refresh_history();
@@ -64,7 +68,7 @@ impl WinSetApp {
             if ui
                 .add_sized(
                     [190.0, 24.0],
-                    eframe::egui::Button::new("↩️ Revert Selected Change"),
+                    eframe::egui::Button::new("Revert Selected Change"),
                 )
                 .clicked()
             {

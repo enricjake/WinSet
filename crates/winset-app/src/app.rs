@@ -122,7 +122,45 @@ pub fn apply_visuals(ctx: &eframe::egui::Context, dark: bool) {
     visuals.selection.bg_fill = palette(dark, "accent");
     visuals.selection.stroke.color = palette(dark, "accent");
     visuals.hyperlink_color = palette(dark, "accent");
+    // Sleeker surfaces: lifted text fields, subtle borders, rounder corners.
+    visuals.extreme_bg_color = palette(dark, "field_bg");
+    visuals.faint_bg_color = palette(dark, "surface_alt");
+    visuals.code_bg_color = palette(dark, "surface_alt");
+    visuals.window_stroke = eframe::egui::Stroke::new(1.0, palette(dark, "border"));
+    visuals.window_corner_radius = eframe::egui::CornerRadius::same(10);
+    visuals.menu_corner_radius = eframe::egui::CornerRadius::same(8);
+    visuals.widgets.noninteractive.bg_stroke =
+        eframe::egui::Stroke::new(1.0, palette(dark, "border"));
+    visuals.widgets.noninteractive.weak_bg_fill = palette(dark, "surface_alt");
+    visuals.widgets.inactive.weak_bg_fill = palette(dark, "surface_alt");
+    visuals.widgets.inactive.bg_stroke = eframe::egui::Stroke::new(1.0, palette(dark, "border"));
+    visuals.widgets.hovered.bg_stroke = eframe::egui::Stroke::new(1.0, palette(dark, "border"));
+    for widget in [
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        widget.corner_radius = eframe::egui::CornerRadius::same(6);
+    }
     ctx.set_visuals(visuals);
+
+    // Tighter, more consistent spacing (both themes).
+    ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = eframe::egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = eframe::egui::vec2(10.0, 5.0);
+        style.spacing.indent = 12.0;
+        style.spacing.window_margin = eframe::egui::Margin::same(14);
+    });
+}
+
+/// Page/section heading with a consistent size and breathing room.
+pub(crate) fn section_heading(ui: &mut eframe::egui::Ui, text: &str, size: f32) {
+    ui.add(eframe::egui::Label::new(
+        eframe::egui::RichText::new(text).strong().size(size),
+    ));
+    ui.add_space(3.0);
 }
 
 impl WinSetApp {
@@ -485,8 +523,13 @@ impl eframe::App for WinSetApp {
 
         eframe::egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("WinSet");
-                ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
+                ui.add(eframe::egui::Label::new(
+                    eframe::egui::RichText::new("WinSet").strong().size(20.0),
+                ));
+                ui.label(
+                    eframe::egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .color(palette(self.dark, "muted")),
+                );
                 ui.with_layout(
                     eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                     |ui| {
@@ -505,14 +548,21 @@ impl eframe::App for WinSetApp {
                 );
             });
             ui.horizontal(|ui| {
-                for (tab, label) in [
-                    (Tab::Home, "Home"),
-                    (Tab::Presets, "Presets"),
-                    (Tab::Manual, "Manual Configuration"),
-                    (Tab::Apps, "Apps (Winget)"),
-                    (Tab::History, "History"),
+                for (tab, label, width) in [
+                    (Tab::Home, "Home", 76.0),
+                    (Tab::Presets, "Presets", 86.0),
+                    (Tab::Manual, "Manual Configuration", 176.0),
+                    (Tab::Apps, "Apps (Winget)", 128.0),
+                    (Tab::History, "History", 86.0),
                 ] {
-                    if ui.selectable_label(self.tab == tab, label).clicked() {
+                    let selected = self.tab == tab;
+                    if ui
+                        .add_sized(
+                            [width, 26.0],
+                            eframe::egui::Button::selectable(selected, label),
+                        )
+                        .clicked()
+                    {
                         self.tab = tab;
                         if tab == Tab::History {
                             self.refresh_history();
@@ -524,10 +574,13 @@ impl eframe::App for WinSetApp {
 
         eframe::egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.add_space(2.0);
                 if self.busy {
                     ui.spinner();
                 }
-                ui.label(&self.status);
+                ui.label(
+                    eframe::egui::RichText::new(&self.status).color(palette(self.dark, "muted")),
+                );
             });
         });
 
@@ -551,21 +604,21 @@ impl WinSetApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.group(|ui| {
-                    ui.heading("WinSet");
+                    section_heading(ui, "WinSet", 16.0);
                     ui.label("Windows Configuration Toolkit\nEasily backup, restore, and optimize your Windows experience.");
                 });
                 ui.add_space(12.0);
                 ui.group(|ui| {
                     ui.set_width(224.0);
-                    ui.heading("Quick Actions");
+                    section_heading(ui, "Quick Actions", 15.0);
                     if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📤 Export Settings"))
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Export Settings"))
                         .clicked()
                     {
                         self.export_profile_dialog();
                     }
                     if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📥 Import Settings"))
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Import Settings"))
                         .clicked()
                     {
                         self.import_profile_dialog();
@@ -573,7 +626,7 @@ impl WinSetApp {
                     if ui
                         .add_sized(
                             [200.0, 24.0],
-                            eframe::egui::Button::new("🔄 Create Restore Point"),
+                            eframe::egui::Button::new("Create Restore Point"),
                         )
                         .clicked()
                     {
@@ -590,14 +643,14 @@ impl WinSetApp {
                         });
                     }
                     if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📦 Backup Winget Apps"))
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Backup Winget Apps"))
                         .clicked()
                     {
                         self.tab = Tab::Apps;
                         self.winget_export_dialog(ui.ctx());
                     }
                     if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📥 Restore Winget Apps"))
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Restore Winget Apps"))
                         .clicked()
                     {
                         self.tab = Tab::Apps;
@@ -607,14 +660,14 @@ impl WinSetApp {
                 ui.add_space(12.0);
                 ui.group(|ui| {
                     ui.set_width(224.0);
-                    ui.heading("System Tools");
+                    section_heading(ui, "System Tools", 15.0);
                     for (label, tool) in [
-                        ("⚙️ Control Panel", "control"),
-                        ("🔧 Services", "services.msc"),
-                        ("🖥️ MSConfig", "msconfig.exe"),
-                        ("📁 Task Manager", "taskmgr"),
-                        ("🔍 Programs & Features", "appwiz.cpl"),
-                        ("🌐 Network Settings", "ncpa.cpl"),
+                        ("Control Panel", "control"),
+                        ("Services", "services.msc"),
+                        ("MSConfig", "msconfig.exe"),
+                        ("Task Manager", "taskmgr"),
+                        ("Programs & Features", "appwiz.cpl"),
+                        ("Network Settings", "ncpa.cpl"),
                     ] {
                         if ui
                             .add_sized([200.0, 24.0], eframe::egui::Button::new(label))

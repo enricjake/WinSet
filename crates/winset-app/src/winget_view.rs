@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 impl WinSetApp {
     pub fn apps_view(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.heading("Installed Apps (Winget)");
+        crate::app::section_heading(ui, "Installed Apps (Winget)", 18.0);
         ui.label(
             "Back up every app installed through Winget (and the Microsoft Store) so a fresh Windows install can be restored with one import.",
         );
@@ -27,7 +27,7 @@ impl WinSetApp {
 
         ui.group(|ui| {
             ui.set_width(ui.available_width());
-            ui.heading("Backup Apps");
+            crate::app::section_heading(ui, "Backup Apps", 15.0);
             ui.checkbox(
                 &mut self.winget_include_versions,
                 "Pin exact installed versions (--include-versions) — may not restore on newer Windows",
@@ -35,7 +35,7 @@ impl WinSetApp {
             if ui
                 .add_sized(
                     [220.0, 24.0],
-                    eframe::egui::Button::new("📦 Export Installed Apps…"),
+                    eframe::egui::Button::new("Export Installed Apps…"),
                 )
                 .clicked()
             {
@@ -49,13 +49,13 @@ impl WinSetApp {
 
         ui.group(|ui| {
             ui.set_width(ui.available_width());
-            ui.heading("Restore Apps");
+            crate::app::section_heading(ui, "Restore Apps", 15.0);
             ui.checkbox(
                 &mut self.winget_use_pinned,
                 "Use pinned versions from the backup (default: install latest)",
             );
             if ui
-                .add_sized([220.0, 24.0], eframe::egui::Button::new("📥 Import Apps…"))
+                .add_sized([220.0, 24.0], eframe::egui::Button::new("Import Apps…"))
                 .clicked()
             {
                 self.winget_import_dialog();

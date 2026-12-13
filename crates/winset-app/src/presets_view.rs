@@ -7,12 +7,12 @@ use winset_core::settings::{Hive, RegistryValueType};
 
 impl WinSetApp {
     pub fn presets_view(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.heading("Configuration Presets");
+        crate::app::section_heading(ui, "Configuration Presets", 18.0);
         ui.horizontal(|ui| {
             if ui
                 .add_sized(
                     [176.0, 24.0],
-                    eframe::egui::Button::new("➕ Create Custom Preset"),
+                    eframe::egui::Button::new("Create Custom Preset"),
                 )
                 .clicked()
             {
@@ -26,7 +26,7 @@ impl WinSetApp {
             if ui
                 .add_sized(
                     [172.0, 24.0],
-                    eframe::egui::Button::new("[+] Create Presets Folder"),
+                    eframe::egui::Button::new("Create Presets Folder"),
                 )
                 .clicked()
             {
@@ -42,7 +42,7 @@ impl WinSetApp {
                 }
             }
             if ui
-                .add_sized([92.0, 24.0], eframe::egui::Button::new("🔄 Refresh"))
+                .add_sized([92.0, 24.0], eframe::egui::Button::new("Refresh"))
                 .clicked()
             {
                 self.user_presets = data::load_user_presets();
@@ -58,11 +58,11 @@ impl WinSetApp {
         eframe::egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.heading("Standard Presets");
+                crate::app::section_heading(ui, "Standard Presets", 15.0);
                 self.preset_cards(ui, &builtin);
                 if !user.is_empty() {
                     ui.add_space(14.0);
-                    ui.heading("Custom Presets");
+                    crate::app::section_heading(ui, "Custom Presets", 15.0);
                     self.preset_cards(ui, &user);
                 }
             });
@@ -97,9 +97,13 @@ impl WinSetApp {
                 .unwrap_or(1);
             let name_height = name_lines as f32 * 22.0;
             let desc_height = desc_lines as f32 * 17.0;
+            let card_frame = eframe::egui::Frame::group(ui.style())
+                .fill(ui.visuals().window_fill)
+                .corner_radius(eframe::egui::CornerRadius::same(8))
+                .inner_margin(10);
             ui.columns(chunk.len(), |cols| {
                 for (column, (id, preset)) in cols.iter_mut().zip(chunk) {
-                    column.group(|ui| {
+                    let _ = card_frame.show(column, |ui| {
                         ui.set_width(ui.available_width());
                         ui.allocate_ui_with_layout(
                             eframe::egui::vec2(ui.available_width(), name_height),

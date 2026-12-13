@@ -107,10 +107,10 @@ impl WinSetApp {
                         ui.with_layout(
                             eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                             |ui| {
-                                if ui.button("✅ Apply Settings").clicked() {
+                                if ui.button("Apply Settings").clicked() {
                                     action = Some(WizardAction::Apply);
                                 }
-                                if ui.button("💾 Save to File…").clicked() {
+                                if ui.button("Save to File…").clicked() {
                                     action = Some(WizardAction::Save);
                                 }
                             },

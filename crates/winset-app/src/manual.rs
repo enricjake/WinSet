@@ -40,17 +40,24 @@ pub fn parse_range_bounds(range: &JsonValue) -> Option<(f64, f64)> {
 impl WinSetApp {
     pub fn manual_view(&mut self, ui: &mut eframe::egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Manual Configuration");
+            ui.add(eframe::egui::Label::new(
+                eframe::egui::RichText::new("Manual Configuration")
+                    .strong()
+                    .size(18.0),
+            ));
             ui.with_layout(
                 eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                 |ui| {
-                    ui.label("🔍 Search:");
+                    ui.label("Search:");
                     ui.add(
                         eframe::egui::TextEdit::singleline(&mut self.search)
                             .hint_text("Search settings…")
                             .desired_width(260.0),
                     );
-                    if ui.button("🔄 Refresh values").clicked() {
+                    if ui
+                        .add_sized([132.0, 24.0], eframe::egui::Button::new("Refresh values"))
+                        .clicked()
+                    {
                         self.reload_current_values();
                     }
                 },
