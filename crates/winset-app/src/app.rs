@@ -642,6 +642,10 @@ impl eframe::App for WinSetApp {
                 ui.with_layout(
                     eframe::egui::Layout::bottom_up(eframe::egui::Align::LEFT),
                     |ui| {
+                        // Bottom-up: first space lands below the button,
+                        // second (after it) above — proper panel padding
+                        // instead of the frame's 2px bottom margin.
+                        ui.add_space(12.0);
                         let label = if self.dark {
                             "☀ Light mode"
                         } else {
@@ -653,6 +657,7 @@ impl eframe::App for WinSetApp {
                         {
                             self.toggle_theme(ui.ctx());
                         }
+                        ui.add_space(12.0);
                     },
                 );
             });

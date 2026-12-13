@@ -39,31 +39,35 @@ pub fn parse_range_bounds(range: &JsonValue) -> Option<(f64, f64)> {
 
 impl WinSetApp {
     pub fn manual_view(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.add(eframe::egui::Label::new(
-                eframe::egui::RichText::new("Manual Configuration")
-                    .strong()
-                    .size(20.0),
-            ));
-            ui.with_layout(
-                eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                |ui| {
-                    // right-to-left: first added sits at the right edge.
-                    ui.add(
-                        eframe::egui::TextEdit::singleline(&mut self.search)
-                            .hint_text("Search settings…")
-                            .desired_width(220.0),
-                    );
-                    ui.label("Search:");
-                    if ui
-                        .add_sized([132.0, 24.0], eframe::egui::Button::new("Refresh values"))
-                        .clicked()
-                    {
-                        self.reload_current_values();
-                    }
-                },
-            );
-        });
+        ui.allocate_ui_with_layout(
+            eframe::egui::vec2(ui.available_width(), 32.0),
+            eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+            |ui| {
+                ui.add(eframe::egui::Label::new(
+                    eframe::egui::RichText::new("Manual Configuration")
+                        .strong()
+                        .size(20.0),
+                ));
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| {
+                        // right-to-left: first added sits at the right edge.
+                        ui.add(
+                            eframe::egui::TextEdit::singleline(&mut self.search)
+                                .hint_text("Search settings…")
+                                .desired_width(220.0),
+                        );
+                        ui.label("Search:");
+                        if ui
+                            .add_sized([132.0, 28.0], eframe::egui::Button::new("Refresh values"))
+                            .clicked()
+                        {
+                            self.reload_current_values();
+                        }
+                    },
+                );
+            },
+        );
         ui.separator();
 
         let query = self.search.trim().to_lowercase();
