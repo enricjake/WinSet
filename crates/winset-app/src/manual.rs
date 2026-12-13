@@ -5,6 +5,7 @@ use crate::app::{ApplyTarget, WinSetApp};
 use serde_json::Value as JsonValue;
 use std::collections::HashSet;
 use winset_core::settings::{RegistryValue, RegistryValueType, Setting};
+use winset_core::value_text::format_value;
 
 /// Parse the `values` field (string options or object map) into
 /// (value-string, label) pairs, as the Python loader does.
@@ -22,6 +23,128 @@ pub fn parse_options(values: &JsonValue) -> Vec<(String, String)> {
             .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// Option key/label pairs for display. `settings.json` uses a few
+/// shorthand references ("Same as above", "Same as lid close action")
+/// instead of repeating the mapping, so resolve those against the
+/// referenced setting (or the preceding one for "above").
+fn display_options(setting: &Setting, all: &[Setting], index: usize) -> Vec<(String, String)> {
+    let direct = setting
+        .values
+        .as_ref()
+        .map(parse_options)
+        .unwrap_or_default();
+    if !direct.is_empty() {
+        return direct;
+    }
+    let Some(text) = setting.values.as_ref().and_then(|v| v.as_str()) else {
+        return direct;
+    };
+    let Some(reference) = text.trim().strip_prefix("Same as").map(str::trim) else {
+        return direct;
+    };
+    if reference.eq_ignore_ascii_case("above") {
+        return all[..index]
+            .iter()
+            .rev()
+            .find_map(|s| s.values.as_ref().map(parse_options))
+            .filter(|opts| !opts.is_empty())
+            .unwrap_or_default();
+    }
+    let lower = reference.to_ascii_lowercase();
+    let target = all
+        .iter()
+        .find(|s| s.value_name.eq_ignore_ascii_case(reference))
+        .or_else(|| {
+            all.iter()
+                .find(|s| s.name.to_ascii_lowercase().contains(&lower))
+        });
+    target
+        .and_then(|s| s.values.as_ref())
+        .map(parse_options)
+        .unwrap_or_default()
+}
+
+/// Labels embedded in descriptions like "(0 = Never)".
+fn inline_options(setting: &Setting) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let bytes = setting.description.as_bytes();
+    for start in 0..bytes.len() {
+        if !bytes[start].is_ascii_digit() {
+            continue;
+        }
+        let rest = &setting.description[start..];
+        if let Some((key, tail)) = rest.split_once('=') {
+            let key = key.trim();
+            if !key.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let label = tail
+                .trim()
+                .trim_matches(|c: char| c == ')' || c == ',')
+                .trim();
+            if !label.is_empty() && label.chars().count() <= 40 && !label.contains(['(', ')', '='])
+            {
+                out.push((key.to_string(), label.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Human-readable rendering of a setting's current value. The
+/// stored/editable value stays the raw registry text (history and
+/// profile round-trips depend on it); only this row display is
+/// translated to the labels declared in `settings.json`.
+fn human_value(
+    setting: &Setting,
+    current: &Option<RegistryValue>,
+    all: &[Setting],
+    index: usize,
+) -> String {
+    let Some(value) = current else {
+        return "Not set".to_string();
+    };
+    let raw = format_value(value);
+    let mut options = display_options(setting, all, index);
+    if options.is_empty() {
+        options = inline_options(setting);
+    }
+    if let Some((_, label)) = options
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&raw))
+    {
+        return label.clone();
+    }
+    match value {
+        RegistryValue::Binary(bytes) => {
+            format!(
+                "Binary ({} byte{})",
+                bytes.len(),
+                if bytes.len() == 1 { "" } else { "s" }
+            )
+        }
+        RegistryValue::MultiSz(items) if items.is_empty() => "Empty list".to_string(),
+        RegistryValue::Sz(s) | RegistryValue::ExpandSz(s) if s.is_empty() => "Empty".to_string(),
+        RegistryValue::DWord(_) | RegistryValue::QWord(_) => {
+            let unit = setting
+                .range
+                .as_ref()
+                .and_then(|r| r.as_str())
+                .and_then(|r| {
+                    let open = r.find('(')?;
+                    let close = r[open..].find(')')? + open;
+                    Some(r[open + 1..close].trim().to_string())
+                });
+            match unit.as_deref() {
+                Some("percentage") => format!("{raw}%"),
+                Some("milliseconds") => format!("{raw} ms"),
+                _ => raw,
+            }
+        }
+        _ => raw,
     }
 }
 
@@ -134,7 +257,7 @@ impl WinSetApp {
                 eframe::egui::Label::new(format!(
                     "{}  ·  Current: {}",
                     setting.name,
-                    Self::display_value(&current)
+                    human_value(&setting, &current, &self.settings, index)
                 ))
                 .wrap(),
             );
@@ -298,5 +421,150 @@ mod tests {
         assert!(!should_skip_absent_apply("1", true, false));
         assert!(!should_skip_absent_apply("", false, false));
         assert!(!should_skip_absent_apply("", true, true));
+    }
+
+    fn test_setting(
+        name: &str,
+        description: &str,
+        values: Option<JsonValue>,
+        range: Option<JsonValue>,
+    ) -> Setting {
+        Setting {
+            id: name.to_string(),
+            name: name.to_string(),
+            description: description.to_string(),
+            category: winset_core::settings::SettingCategory::System,
+            category_name: "System".to_string(),
+            hive: winset_core::settings::Hive::CurrentUser,
+            key_path: "Software\\Test".to_string(),
+            value_name: "Test".to_string(),
+            value_type: RegistryValueType::DWord,
+            values,
+            range,
+            example: None,
+        }
+    }
+
+    #[test]
+    fn human_value_uses_declared_labels() {
+        let setting = test_setting(
+            "App Theme",
+            "",
+            Some(JsonValue::String("1 = Light mode, 0 = Dark mode".into())),
+            None,
+        );
+        assert_eq!(
+            human_value(
+                &setting,
+                &Some(RegistryValue::DWord(1)),
+                std::slice::from_ref(&setting),
+                0
+            ),
+            "Light mode"
+        );
+        assert_eq!(
+            human_value(
+                &setting,
+                &Some(RegistryValue::DWord(0)),
+                std::slice::from_ref(&setting),
+                0
+            ),
+            "Dark mode"
+        );
+        assert_eq!(
+            human_value(&setting.clone(), &None, &[setting], 0),
+            "Not set"
+        );
+    }
+
+    #[test]
+    fn human_value_resolves_same_as_references_and_guids() {
+        let first = test_setting(
+            "Combine Taskbar Buttons",
+            "",
+            Some(JsonValue::String(
+                "0 = Always combine, 1 = Combine when full, 2 = Never combine".into(),
+            )),
+            None,
+        );
+        let mut first = first;
+        first.value_name = "TaskbarGlomLevel".to_string();
+        let second = test_setting(
+            "Other Taskbar Buttons",
+            "",
+            Some(JsonValue::String("Same as TaskbarGlomLevel".into())),
+            None,
+        );
+        let all = vec![first, second];
+        assert_eq!(
+            human_value(&all[1], &Some(RegistryValue::DWord(2)), &all, 1),
+            "Never combine"
+        );
+
+        let above = test_setting(
+            "Lid Close Action (On Battery)",
+            "",
+            Some(JsonValue::String("Same as above".into())),
+            None,
+        );
+        let all = vec![
+            test_setting(
+                "Lid Close Action (Plugged In)",
+                "",
+                Some(JsonValue::String("0 = Do nothing, 1 = Sleep".into())),
+                None,
+            ),
+            above,
+        ];
+        assert_eq!(
+            human_value(&all[1], &Some(RegistryValue::DWord(1)), &all, 1),
+            "Sleep"
+        );
+    }
+
+    #[test]
+    fn human_value_uses_inline_hints_units_and_readable_fallbacks() {
+        let inline = test_setting(
+            "Hibernate After",
+            "Minutes before hibernation (0 = Never)",
+            None,
+            None,
+        );
+        assert_eq!(
+            human_value(
+                &inline.clone(),
+                &Some(RegistryValue::DWord(0)),
+                &[inline],
+                0
+            ),
+            "Never"
+        );
+
+        let percentage = test_setting(
+            "Brightness",
+            "",
+            None,
+            Some(JsonValue::String("0 - 100 (percentage)".into())),
+        );
+        assert_eq!(
+            human_value(
+                &percentage.clone(),
+                &Some(RegistryValue::DWord(75)),
+                &[percentage],
+                0
+            ),
+            "75%"
+        );
+
+        let binary = test_setting("Pinned Apps", "Complex binary", None, None);
+        assert_eq!(
+            human_value(
+                &binary.clone(),
+                &Some(RegistryValue::Binary(vec![1, 2, 3])),
+                &[binary],
+                0
+            ),
+            "Binary (3 bytes)"
+        );
     }
 }

@@ -358,11 +358,6 @@ impl WinSetApp {
         }
     }
 
-    /// Display string for a registry value (history + current column).
-    pub fn display_value(value: &Option<RegistryValue>) -> String {
-        winset_core::value_text::format_optional(value).unwrap_or_else(|| "N/A".to_string())
-    }
-
     /// Prefill for an editable field: absent values stay empty so an
     /// untouched Apply cannot write the literal string `"N/A"`.
     pub fn editable_value(value: &Option<RegistryValue>) -> String {
