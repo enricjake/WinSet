@@ -64,12 +64,13 @@ impl WinSetApp {
         let columns = (((available + spacing) / (240.0 + spacing)).floor() as usize).clamp(1, 3);
         // Measure with the real font/layout engine at the actual card
         // inner width so wrapped heights are exact at any DPI or
-        // font. Deduct inter-column spacing, the scrollbar, and the
-        // card frame margins, plus safety slack: allocate_ui grows
-        // to fit overflowing content, so under-measuring would let
-        // the longest description stretch its card past the others.
+        // font. The default floating scrollbar allocates no content
+        // width; deduct only the card frame's 16px margins on both
+        // sides, its 1px strokes, and a 2px epsilon. The row cap
+        // below still prevents allocate_ui from growing past the
+        // slot if a line breaks unexpectedly.
         let column_width = (available - spacing * (columns as f32 - 1.0)) / columns as f32;
-        let text_width = (column_width - 12.0 - 32.0 - 40.0).max(80.0);
+        let text_width = (column_width - 32.0 - 2.0 - 2.0).max(80.0);
         let measure = |text: &str, font_id: eframe::egui::FontId| {
             let job = eframe::egui::text::LayoutJob::simple(
                 text.to_string(),
