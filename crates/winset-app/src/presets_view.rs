@@ -144,7 +144,7 @@ impl WinSetApp {
                     let frame = crate::app::card_frame(card_fill, stroke_color);
                     let inner = frame.show(column, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.allocate_ui_with_layout(
+                        let name_resp = ui.allocate_ui_with_layout(
                             eframe::egui::vec2(ui.available_width(), name_height),
                             eframe::egui::Layout::top_down(eframe::egui::Align::LEFT),
                             |ui| {
@@ -158,7 +158,15 @@ impl WinSetApp {
                                 );
                             },
                         );
-                        ui.allocate_ui_with_layout(
+                        // allocate_ui_with_layout does not enforce a
+                        // minimum height (it collapses to content), so
+                        // pad short slots up to the reserved height:
+                        // every card then matches the tallest card.
+                        let name_used = name_resp.response.rect.height();
+                        if name_used < name_height {
+                            ui.add_space(name_height - name_used);
+                        }
+                        let desc_resp = ui.allocate_ui_with_layout(
                             eframe::egui::vec2(ui.available_width(), desc_height),
                             eframe::egui::Layout::top_down(eframe::egui::Align::LEFT),
                             |ui| {
@@ -177,6 +185,10 @@ impl WinSetApp {
                                 ui.add(eframe::egui::Label::new(job));
                             },
                         );
+                        let desc_used = desc_resp.response.rect.height();
+                        if desc_used < desc_height {
+                            ui.add_space(desc_height - desc_used);
+                        }
                         if ui
                             .add_sized(
                                 [ui.available_width(), 32.0],
