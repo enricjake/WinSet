@@ -172,9 +172,18 @@ pub fn apply_visuals(ctx: &eframe::egui::Context, dark: bool) {
 
 /// Page/section heading with a consistent size and breathing room.
 pub(crate) fn section_heading(ui: &mut eframe::egui::Ui, text: &str, size: f32) {
-    ui.add(eframe::egui::Label::new(
-        eframe::egui::RichText::new(text).strong().size(size),
-    ));
+    ui.horizontal(|ui| {
+        let (bar, _) =
+            ui.allocate_exact_size(eframe::egui::vec2(4.0, size), eframe::egui::Sense::hover());
+        ui.painter().rect_filled(
+            bar,
+            eframe::egui::CornerRadius::same(2),
+            ui.visuals().hyperlink_color,
+        );
+        ui.add(eframe::egui::Label::new(
+            eframe::egui::RichText::new(text).strong().size(size),
+        ));
+    });
     ui.add_space(3.0);
 }
 
@@ -222,6 +231,41 @@ fn rounded_rect_outline(rect: eframe::egui::Rect, radius: f32) -> Vec<eframe::eg
     points
 }
 
+/// Paints a horizontal two-stop gradient inside a rounded rect
+/// (triangle-fan mesh with per-vertex colors).
+pub(crate) fn paint_gradient_rect(
+    painter: &eframe::egui::Painter,
+    rect: eframe::egui::Rect,
+    radius: f32,
+    from: eframe::egui::Color32,
+    to: eframe::egui::Color32,
+) {
+    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let outline = rounded_rect_outline(rect, radius);
+    let color_at = |x: f32| {
+        let t = ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+        lerp_color(from, to, t)
+    };
+    let mut mesh = eframe::epaint::Mesh::default();
+    mesh.vertices.push(eframe::epaint::Vertex::untextured(
+        rect.center(),
+        color_at(rect.center().x),
+    ));
+    for point in &outline {
+        mesh.vertices.push(eframe::epaint::Vertex::untextured(
+            *point,
+            color_at(point.x),
+        ));
+    }
+    let n = outline.len() as u32;
+    for i in 0..n {
+        mesh.indices.push(0);
+        mesh.indices.push(1 + i);
+        mesh.indices.push(1 + (i + 1) % n);
+    }
+    painter.add(eframe::epaint::Shape::mesh(mesh));
+}
+
 /// Primary action button painted as a horizontal accent gradient with
 /// rounded corners; brightens on hover and darkens while pressed.
 pub(crate) struct GradientButton {
@@ -265,31 +309,8 @@ impl eframe::egui::Widget for GradientButton {
             from = lerp_color(from, eframe::egui::Color32::WHITE, 0.14);
             to = lerp_color(to, eframe::egui::Color32::WHITE, 0.14);
         }
+        paint_gradient_rect(ui.painter(), rect, 8.0, from, to);
         let painter = ui.painter();
-        // Rounded-rectangle triangle fan with per-vertex gradient colors.
-        let outline = rounded_rect_outline(rect, 8.0);
-        let color_at = |x: f32| {
-            let t = ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
-            lerp_color(from, to, t)
-        };
-        let mut mesh = eframe::epaint::Mesh::default();
-        mesh.vertices.push(eframe::epaint::Vertex::untextured(
-            rect.center(),
-            color_at(rect.center().x),
-        ));
-        for point in &outline {
-            mesh.vertices.push(eframe::epaint::Vertex::untextured(
-                *point,
-                color_at(point.x),
-            ));
-        }
-        let n = outline.len() as u32;
-        for i in 0..n {
-            mesh.indices.push(0);
-            mesh.indices.push(1 + i);
-            mesh.indices.push(1 + (i + 1) % n);
-        }
-        painter.add(eframe::epaint::Shape::mesh(mesh));
         painter.text(
             rect.center(),
             eframe::egui::Align2::CENTER_CENTER,
@@ -689,16 +710,48 @@ impl eframe::App for WinSetApp {
             .exact_size(188.0)
             .resizable(false)
             .show(ui, |ui| {
-                ui.add_space(8.0);
-                ui.add(eframe::egui::Label::new(
-                    eframe::egui::RichText::new("WinSet").strong().size(20.0),
-                ));
-                ui.label(
-                    eframe::egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .color(palette(self.dark, "muted")),
-                );
-                ui.add_space(18.0);
                 let nav_width = ui.available_width();
+                let (band, _) = ui.allocate_exact_size(
+                    eframe::egui::vec2(nav_width, 58.0),
+                    eframe::egui::Sense::hover(),
+                );
+                let (band_from, band_to) = if self.dark {
+                    (
+                        palette(self.dark, "accent"),
+                        lerp_color(
+                            palette(self.dark, "accent_active"),
+                            palette(self.dark, "accent"),
+                            0.35,
+                        ),
+                    )
+                } else {
+                    (
+                        lerp_color(
+                            palette(self.dark, "accent"),
+                            eframe::egui::Color32::WHITE,
+                            0.12,
+                        ),
+                        palette(self.dark, "accent_pressed"),
+                    )
+                };
+                let band_fg = palette(self.dark, "accent_fg");
+                paint_gradient_rect(ui.painter(), band, 8.0, band_from, band_to);
+                let painter = ui.painter();
+                painter.text(
+                    band.min + eframe::egui::vec2(12.0, 10.0),
+                    eframe::egui::Align2::LEFT_TOP,
+                    "WinSet",
+                    eframe::egui::FontId::proportional(20.0),
+                    band_fg,
+                );
+                painter.text(
+                    band.min + eframe::egui::vec2(12.0, 36.0),
+                    eframe::egui::Align2::LEFT_TOP,
+                    format!("v{}", env!("CARGO_PKG_VERSION")),
+                    eframe::egui::FontId::proportional(12.0),
+                    band_fg,
+                );
+                ui.add_space(14.0);
                 for (tab, icon, label, hint) in [
                     (Tab::Home, "⌂", "Home", "Home (Ctrl+1)"),
                     (Tab::Presets, "▦", "Presets", "Presets (Ctrl+2)"),
@@ -786,6 +839,19 @@ impl eframe::App for WinSetApp {
                     lerp_color(top, bottom, i as f32 / steps as f32),
                 );
             }
+            // Soft accent glow in the top-right corner.
+            let accent = palette(self.dark, "accent");
+            let glow = eframe::egui::Color32::from_rgba_unmultiplied(
+                accent.r(),
+                accent.g(),
+                accent.b(),
+                24,
+            );
+            painter.circle_filled(
+                eframe::egui::pos2(rect.max.x - 40.0, rect.min.y + 30.0),
+                210.0,
+                glow,
+            );
             match self.tab {
                 Tab::Home => self.home_view(ui),
                 Tab::Presets => self.presets_view(ui),
@@ -806,10 +872,46 @@ impl WinSetApp {
         eframe::egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.group(|ui| {
-                    section_heading(ui, "WinSet", 16.0);
-                    ui.label("Windows Configuration Toolkit\nEasily backup, restore, and optimize your Windows experience.");
-                });
+                let (hero, _) = ui.allocate_exact_size(
+                    eframe::egui::vec2(ui.available_width(), 78.0),
+                    eframe::egui::Sense::hover(),
+                );
+                let (hero_from, hero_to) = if self.dark {
+                    (
+                        palette(self.dark, "accent"),
+                        lerp_color(
+                            palette(self.dark, "accent_active"),
+                            palette(self.dark, "accent"),
+                            0.35,
+                        ),
+                    )
+                } else {
+                    (
+                        lerp_color(
+                            palette(self.dark, "accent"),
+                            eframe::egui::Color32::WHITE,
+                            0.12,
+                        ),
+                        palette(self.dark, "accent_pressed"),
+                    )
+                };
+                paint_gradient_rect(ui.painter(), hero, 10.0, hero_from, hero_to);
+                let hero_fg = palette(self.dark, "accent_fg");
+                let painter = ui.painter();
+                painter.text(
+                    hero.min + eframe::egui::vec2(16.0, 13.0),
+                    eframe::egui::Align2::LEFT_TOP,
+                    "WinSet",
+                    eframe::egui::FontId::proportional(22.0),
+                    hero_fg,
+                );
+                painter.text(
+                    hero.min + eframe::egui::vec2(16.0, 45.0),
+                    eframe::egui::Align2::LEFT_TOP,
+                    "Windows Configuration Toolkit — backup, restore, and optimize your Windows experience.",
+                    eframe::egui::FontId::proportional(13.0),
+                    hero_fg,
+                );
                 ui.add_space(12.0);
                 ui.group(|ui| {
                     ui.set_width(224.0);

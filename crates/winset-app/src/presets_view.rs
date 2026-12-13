@@ -55,53 +55,83 @@ impl WinSetApp {
 
         let builtin = self.builtin_presets.clone();
         let user = self.user_presets.clone();
+        // Uniform card metrics across every row and section: reserve
+        // the tallest estimated name/description height for all cards
+        // (shorter text just leaves negative space), and always lay
+        // out the same column count so cards keep the same width.
+        let spacing = ui.spacing().item_spacing.x;
+        let available = ui.available_width().max(240.0);
+        let columns = (((available + spacing) / (240.0 + spacing)).floor() as usize).clamp(1, 3);
+        let card_width = available / columns as f32;
+        let est_lines = |text: &str, px_per_char: f32, max: usize| {
+            let chars = (card_width / px_per_char).floor().max(12.0);
+            ((text.chars().count() as f32 / chars).ceil() as usize).clamp(1, max)
+        };
+        let name_lines = builtin
+            .iter()
+            .chain(user.iter())
+            .map(|(_, p)| est_lines(&p.name, 9.0, 2))
+            .max()
+            .unwrap_or(1);
+        let desc_lines = builtin
+            .iter()
+            .chain(user.iter())
+            .map(|(_, p)| est_lines(&p.description, 7.0, 5))
+            .max()
+            .unwrap_or(1);
+        let name_height = (name_lines as f32 * 22.0).max(28.0);
+        let desc_height = desc_lines as f32 * 17.0;
         eframe::egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 crate::app::section_heading(ui, "Standard Presets", 15.0);
-                self.preset_cards(ui, &builtin);
+                self.preset_cards(ui, &builtin, name_height, desc_height, columns);
                 if !user.is_empty() {
                     ui.add_space(14.0);
                     crate::app::section_heading(ui, "Custom Presets", 15.0);
-                    self.preset_cards(ui, &user);
+                    self.preset_cards(ui, &user, name_height, desc_height, columns);
                 }
             });
     }
 
-    fn preset_cards(&mut self, ui: &mut eframe::egui::Ui, presets: &[(String, Preset)]) {
-        // Responsive grid: as many equal columns as fit at the minimum
-        // card width, capped at three so cards stay readable.
-        const MIN_CARD_WIDTH: f32 = 240.0;
-        let spacing = ui.spacing().item_spacing.x;
-        let available = ui.available_width().max(MIN_CARD_WIDTH);
-        let columns =
-            (((available + spacing) / (MIN_CARD_WIDTH + spacing)).floor() as usize).clamp(1, 3);
-
+    fn preset_cards(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        presets: &[(String, Preset)],
+        name_height: f32,
+        desc_height: f32,
+        columns: usize,
+    ) {
         for chunk in presets.chunks(columns) {
-            // Reserve the same name/description height for every card in
-            // the row so the Apply buttons line up horizontally.
-            let card_width = available / chunk.len().max(1) as f32;
-            let est_lines = |text: &str, px_per_char: f32, max: usize| {
-                let chars = (card_width / px_per_char).floor().max(12.0);
-                ((text.chars().count() as f32 / chars).ceil() as usize).clamp(1, max)
-            };
-            let name_lines = chunk
-                .iter()
-                .map(|(_, p)| est_lines(&p.name, 9.0, 2))
-                .max()
-                .unwrap_or(1);
-            let desc_lines = chunk
-                .iter()
-                .map(|(_, p)| est_lines(&p.description, 7.0, 4))
-                .max()
-                .unwrap_or(1);
-            let name_height = name_lines as f32 * 22.0;
-            let desc_height = desc_lines as f32 * 17.0;
             let card_fill = ui.visuals().window_fill;
             let border_color = crate::app::palette(self.dark, "border");
             let accent_color = crate::app::palette(self.dark, "accent");
-            ui.columns(chunk.len(), |cols| {
-                for (column, (id, preset)) in cols.iter_mut().zip(chunk) {
+            let (grad_from, grad_to) = if self.dark {
+                (
+                    crate::app::palette(self.dark, "accent"),
+                    crate::app::lerp_color(
+                        crate::app::palette(self.dark, "accent_active"),
+                        crate::app::palette(self.dark, "accent"),
+                        0.35,
+                    ),
+                )
+            } else {
+                (
+                    crate::app::lerp_color(
+                        crate::app::palette(self.dark, "accent"),
+                        eframe::egui::Color32::WHITE,
+                        0.12,
+                    ),
+                    crate::app::palette(self.dark, "accent_pressed"),
+                )
+            };
+            // Always render the full column count (empty cells stay
+            // blank) so every card has the same width.
+            ui.columns(columns, |cols| {
+                for (idx, column) in cols.iter_mut().enumerate() {
+                    let Some((id, preset)) = chunk.get(idx) else {
+                        continue;
+                    };
                     let stroke_color = if self.hovered_cards.contains(id) {
                         accent_color
                     } else {
@@ -118,14 +148,40 @@ impl WinSetApp {
                             eframe::egui::vec2(ui.available_width(), name_height),
                             eframe::egui::Layout::top_down(eframe::egui::Align::LEFT),
                             |ui| {
-                                ui.add(
-                                    eframe::egui::Label::new(
-                                        eframe::egui::RichText::new(&preset.name)
-                                            .strong()
-                                            .size(18.0),
-                                    )
-                                    .wrap(),
-                                );
+                                ui.horizontal(|ui| {
+                                    let (avatar, _) = ui.allocate_exact_size(
+                                        eframe::egui::vec2(26.0, 26.0),
+                                        eframe::egui::Sense::hover(),
+                                    );
+                                    crate::app::paint_gradient_rect(
+                                        ui.painter(),
+                                        avatar,
+                                        13.0,
+                                        grad_from,
+                                        grad_to,
+                                    );
+                                    let initial = preset
+                                        .name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_uppercase().collect::<String>())
+                                        .unwrap_or_default();
+                                    ui.painter().text(
+                                        avatar.center(),
+                                        eframe::egui::Align2::CENTER_CENTER,
+                                        initial,
+                                        eframe::egui::FontId::proportional(13.0),
+                                        crate::app::palette(self.dark, "accent_fg"),
+                                    );
+                                    ui.add(
+                                        eframe::egui::Label::new(
+                                            eframe::egui::RichText::new(&preset.name)
+                                                .strong()
+                                                .size(16.0),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
                             },
                         );
                         ui.allocate_ui_with_layout(
@@ -135,25 +191,6 @@ impl WinSetApp {
                                 ui.add(eframe::egui::Label::new(&preset.description).wrap());
                             },
                         );
-                        let (grad_from, grad_to) = if self.dark {
-                            (
-                                crate::app::palette(self.dark, "accent"),
-                                crate::app::lerp_color(
-                                    crate::app::palette(self.dark, "accent_active"),
-                                    crate::app::palette(self.dark, "accent"),
-                                    0.35,
-                                ),
-                            )
-                        } else {
-                            (
-                                crate::app::lerp_color(
-                                    crate::app::palette(self.dark, "accent"),
-                                    eframe::egui::Color32::WHITE,
-                                    0.12,
-                                ),
-                                crate::app::palette(self.dark, "accent_pressed"),
-                            )
-                        };
                         if ui
                             .add(crate::app::GradientButton::new(
                                 "Apply Preset",
