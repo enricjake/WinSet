@@ -48,12 +48,13 @@ impl WinSetApp {
             ui.with_layout(
                 eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                 |ui| {
-                    ui.label("Search:");
+                    // right-to-left: first added sits at the right edge.
                     ui.add(
                         eframe::egui::TextEdit::singleline(&mut self.search)
                             .hint_text("Search settings…")
-                            .desired_width(260.0),
+                            .desired_width(220.0),
                     );
+                    ui.label("Search:");
                     if ui
                         .add_sized([132.0, 24.0], eframe::egui::Button::new("Refresh values"))
                         .clicked()
@@ -87,7 +88,12 @@ impl WinSetApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (category_name, rows) in &groups {
-                    ui.heading(category_name);
+                    ui.add(eframe::egui::Label::new(
+                        eframe::egui::RichText::new(category_name)
+                            .strong()
+                            .size(15.0)
+                            .color(crate::app::palette(self.dark, "accent")),
+                    ));
                     ui.separator();
                     for &index in rows {
                         self.setting_row(ui, index, searching);

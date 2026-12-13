@@ -97,13 +97,22 @@ impl WinSetApp {
                 .unwrap_or(1);
             let name_height = name_lines as f32 * 22.0;
             let desc_height = desc_lines as f32 * 17.0;
-            let card_frame = eframe::egui::Frame::group(ui.style())
-                .fill(ui.visuals().window_fill)
-                .corner_radius(eframe::egui::CornerRadius::same(8))
-                .inner_margin(10);
+            let card_fill = ui.visuals().window_fill;
+            let border_color = crate::app::palette(self.dark, "border");
+            let accent_color = crate::app::palette(self.dark, "accent");
             ui.columns(chunk.len(), |cols| {
                 for (column, (id, preset)) in cols.iter_mut().zip(chunk) {
-                    let _ = card_frame.show(column, |ui| {
+                    let stroke_color = if self.hovered_cards.contains(id) {
+                        accent_color
+                    } else {
+                        border_color
+                    };
+                    let frame = eframe::egui::Frame::new()
+                        .fill(card_fill)
+                        .stroke(eframe::egui::Stroke::new(1.0, stroke_color))
+                        .corner_radius(eframe::egui::CornerRadius::same(8))
+                        .inner_margin(10);
+                    let inner = frame.show(column, |ui| {
                         ui.set_width(ui.available_width());
                         ui.allocate_ui_with_layout(
                             eframe::egui::vec2(ui.available_width(), name_height),
@@ -126,11 +135,33 @@ impl WinSetApp {
                                 ui.add(eframe::egui::Label::new(&preset.description).wrap());
                             },
                         );
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 24.0],
-                                eframe::egui::Button::new("Apply Preset"),
+                        let (grad_from, grad_to) = if self.dark {
+                            (
+                                crate::app::palette(self.dark, "accent"),
+                                crate::app::lerp_color(
+                                    crate::app::palette(self.dark, "accent_active"),
+                                    crate::app::palette(self.dark, "accent"),
+                                    0.35,
+                                ),
                             )
+                        } else {
+                            (
+                                crate::app::lerp_color(
+                                    crate::app::palette(self.dark, "accent"),
+                                    eframe::egui::Color32::WHITE,
+                                    0.12,
+                                ),
+                                crate::app::palette(self.dark, "accent_pressed"),
+                            )
+                        };
+                        if ui
+                            .add(crate::app::GradientButton::new(
+                                "Apply Preset",
+                                eframe::egui::vec2(ui.available_width(), 26.0),
+                                grad_from,
+                                grad_to,
+                                crate::app::palette(self.dark, "accent_fg"),
+                            ))
                             .clicked()
                         {
                             let targets = self.targets_from_preset(preset);
@@ -142,6 +173,11 @@ impl WinSetApp {
                             }
                         }
                     });
+                    if inner.response.hovered() {
+                        self.hovered_cards.insert(id.clone());
+                    } else {
+                        self.hovered_cards.remove(id);
+                    }
                 }
             });
             ui.add_space(6.0);

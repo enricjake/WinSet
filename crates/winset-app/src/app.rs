@@ -78,6 +78,8 @@ pub struct WinSetApp {
 
     pub builtin_presets: Vec<(String, Preset)>,
     pub user_presets: Vec<(String, Preset)>,
+    /// Preset cards currently under the pointer (accent border).
+    pub hovered_cards: HashSet<String>,
     pub wizard: Option<WizardState>,
 
     pub history_rows: Vec<crate::history::HistoryRow>,
@@ -122,6 +124,19 @@ pub fn apply_visuals(ctx: &eframe::egui::Context, dark: bool) {
     visuals.selection.bg_fill = palette(dark, "accent");
     visuals.selection.stroke.color = palette(dark, "accent");
     visuals.hyperlink_color = palette(dark, "accent");
+    // Selected nav pills/buttons: tinted fill that keeps text readable
+    // in both themes (raw accent is too saturated behind dark text).
+    if dark {
+        // NOTE: do not touch active.fg_stroke here — egui derives
+        // strong-text color from it, so a dark value would make every
+        // strong label near-black on dark backgrounds.
+        visuals.widgets.active.bg_fill = palette(dark, "accent");
+    } else {
+        let tint = lerp_color(palette(dark, "accent"), eframe::egui::Color32::WHITE, 0.55);
+        visuals.selection.bg_fill = tint;
+        visuals.widgets.active.bg_fill = tint;
+        visuals.widgets.active.fg_stroke = eframe::egui::Stroke::new(1.0, palette(dark, "fg"));
+    }
     // Sleeker surfaces: lifted text fields, subtle borders, rounder corners.
     visuals.extreme_bg_color = palette(dark, "field_bg");
     visuals.faint_bg_color = palette(dark, "surface_alt");
@@ -163,6 +178,136 @@ pub(crate) fn section_heading(ui: &mut eframe::egui::Ui, text: &str, size: f32) 
     ui.add_space(3.0);
 }
 
+pub(crate) fn lerp_color(
+    a: eframe::egui::Color32,
+    b: eframe::egui::Color32,
+    t: f32,
+) -> eframe::egui::Color32 {
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    eframe::egui::Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+/// Points around a rounded rectangle's perimeter, in order.
+fn rounded_rect_outline(rect: eframe::egui::Rect, radius: f32) -> Vec<eframe::egui::Pos2> {
+    let mut points = Vec::new();
+    let corners = [
+        (
+            eframe::egui::pos2(rect.min.x + radius, rect.min.y + radius),
+            std::f32::consts::PI,
+        ),
+        (
+            eframe::egui::pos2(rect.max.x - radius, rect.min.y + radius),
+            std::f32::consts::FRAC_PI_2 * 3.0,
+        ),
+        (
+            eframe::egui::pos2(rect.max.x - radius, rect.max.y - radius),
+            0.0,
+        ),
+        (
+            eframe::egui::pos2(rect.min.x + radius, rect.max.y - radius),
+            std::f32::consts::FRAC_PI_2,
+        ),
+    ];
+    for (center, start) in corners {
+        for i in 0..=6 {
+            let angle = start + (i as f32 / 6.0) * std::f32::consts::FRAC_PI_2;
+            points.push(center + eframe::egui::vec2(angle.cos(), angle.sin()) * radius);
+        }
+    }
+    points
+}
+
+/// Primary action button painted as a horizontal accent gradient with
+/// rounded corners; brightens on hover and darkens while pressed.
+pub(crate) struct GradientButton {
+    text: String,
+    size: eframe::egui::Vec2,
+    from: eframe::egui::Color32,
+    to: eframe::egui::Color32,
+    fg: eframe::egui::Color32,
+}
+
+impl GradientButton {
+    pub fn new(
+        text: &str,
+        size: eframe::egui::Vec2,
+        from: eframe::egui::Color32,
+        to: eframe::egui::Color32,
+        fg: eframe::egui::Color32,
+    ) -> Self {
+        Self {
+            text: text.to_string(),
+            size,
+            from,
+            to,
+            fg,
+        }
+    }
+}
+
+impl eframe::egui::Widget for GradientButton {
+    fn ui(self, ui: &mut eframe::egui::Ui) -> eframe::egui::Response {
+        let (rect, response) = ui.allocate_exact_size(self.size, eframe::egui::Sense::click());
+        let (mut from, mut to) = (self.from, self.to);
+        if !ui.is_enabled() {
+            let gray = eframe::egui::Color32::GRAY;
+            from = lerp_color(from, gray, 0.55);
+            to = lerp_color(to, gray, 0.55);
+        } else if response.is_pointer_button_down_on() {
+            from = lerp_color(from, eframe::egui::Color32::BLACK, 0.18);
+            to = lerp_color(to, eframe::egui::Color32::BLACK, 0.18);
+        } else if response.hovered() {
+            from = lerp_color(from, eframe::egui::Color32::WHITE, 0.14);
+            to = lerp_color(to, eframe::egui::Color32::WHITE, 0.14);
+        }
+        let painter = ui.painter();
+        // Rounded-rectangle triangle fan with per-vertex gradient colors.
+        let outline = rounded_rect_outline(rect, 8.0);
+        let color_at = |x: f32| {
+            let t = ((x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+            lerp_color(from, to, t)
+        };
+        let mut mesh = eframe::epaint::Mesh::default();
+        mesh.vertices.push(eframe::epaint::Vertex::untextured(
+            rect.center(),
+            color_at(rect.center().x),
+        ));
+        for point in &outline {
+            mesh.vertices.push(eframe::epaint::Vertex::untextured(
+                *point,
+                color_at(point.x),
+            ));
+        }
+        let n = outline.len() as u32;
+        for i in 0..n {
+            mesh.indices.push(0);
+            mesh.indices.push(1 + i);
+            mesh.indices.push(1 + (i + 1) % n);
+        }
+        painter.add(eframe::epaint::Shape::mesh(mesh));
+        painter.text(
+            rect.center(),
+            eframe::egui::Align2::CENTER_CENTER,
+            &self.text,
+            eframe::egui::FontId::proportional(14.0),
+            self.fg,
+        );
+        response.widget_info(|| {
+            eframe::egui::WidgetInfo::labeled(
+                eframe::egui::Role::Button,
+                ui.is_enabled(),
+                self.text.clone(),
+            )
+        });
+        response
+    }
+}
+
 impl WinSetApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = load_settings(data::SETTINGS_JSON).unwrap_or_default();
@@ -198,6 +343,7 @@ impl WinSetApp {
             edited: HashSet::new(),
             builtin_presets: data::builtin_presets(),
             user_presets: data::load_user_presets(),
+            hovered_cards: HashSet::new(),
             wizard: None,
             history_rows: Vec::new(),
             selected_history: None,
@@ -521,8 +667,29 @@ impl eframe::App for WinSetApp {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_tasks(ui.ctx());
 
-        eframe::egui::Panel::top("header").show(ui, |ui| {
-            ui.horizontal(|ui| {
+        for (key, tab) in [
+            (eframe::egui::Key::Num1, Tab::Home),
+            (eframe::egui::Key::Num2, Tab::Presets),
+            (eframe::egui::Key::Num3, Tab::Manual),
+            (eframe::egui::Key::Num4, Tab::Apps),
+            (eframe::egui::Key::Num5, Tab::History),
+        ] {
+            if ui.ctx().input(|i| i.key_pressed(key)) {
+                self.tab = tab;
+                if tab == Tab::History {
+                    self.refresh_history();
+                }
+            }
+        }
+
+        let nav_frame =
+            eframe::egui::Frame::side_top_panel(ui.style()).fill(palette(self.dark, "surface_alt"));
+        eframe::egui::Panel::left("nav")
+            .frame(nav_frame)
+            .exact_size(188.0)
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.add_space(8.0);
                 ui.add(eframe::egui::Label::new(
                     eframe::egui::RichText::new("WinSet").strong().size(20.0),
                 ));
@@ -530,8 +697,35 @@ impl eframe::App for WinSetApp {
                     eframe::egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                         .color(palette(self.dark, "muted")),
                 );
+                ui.add_space(18.0);
+                let nav_width = ui.available_width();
+                for (tab, icon, label, hint) in [
+                    (Tab::Home, "⌂", "Home", "Home (Ctrl+1)"),
+                    (Tab::Presets, "▦", "Presets", "Presets (Ctrl+2)"),
+                    (
+                        Tab::Manual,
+                        "⚙",
+                        "Manual Configuration",
+                        "Manual Configuration (Ctrl+3)",
+                    ),
+                    (Tab::Apps, "⊞", "Apps (Winget)", "Apps (Winget) (Ctrl+4)"),
+                    (Tab::History, "↺", "History", "History (Ctrl+5)"),
+                ] {
+                    let selected = self.tab == tab;
+                    let response = ui.add_sized(
+                        [nav_width, 34.0],
+                        eframe::egui::Button::selectable(selected, format!("{icon}  {label}")),
+                    );
+                    if response.clicked() {
+                        self.tab = tab;
+                        if tab == Tab::History {
+                            self.refresh_history();
+                        }
+                    }
+                    response.on_hover_text(hint);
+                }
                 ui.with_layout(
-                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    eframe::egui::Layout::bottom_up(eframe::egui::Align::LEFT),
                     |ui| {
                         let label = if self.dark {
                             "☀ Light mode"
@@ -539,7 +733,7 @@ impl eframe::App for WinSetApp {
                             "☾ Dark mode"
                         };
                         if ui
-                            .add_sized([112.0, 24.0], eframe::egui::Button::new(label))
+                            .add_sized([nav_width, 34.0], eframe::egui::Button::new(label))
                             .clicked()
                         {
                             self.toggle_theme(ui.ctx());
@@ -547,33 +741,21 @@ impl eframe::App for WinSetApp {
                     },
                 );
             });
-            ui.horizontal(|ui| {
-                for (tab, label, width) in [
-                    (Tab::Home, "Home", 76.0),
-                    (Tab::Presets, "Presets", 86.0),
-                    (Tab::Manual, "Manual Configuration", 176.0),
-                    (Tab::Apps, "Apps (Winget)", 128.0),
-                    (Tab::History, "History", 86.0),
-                ] {
-                    let selected = self.tab == tab;
-                    if ui
-                        .add_sized(
-                            [width, 26.0],
-                            eframe::egui::Button::selectable(selected, label),
-                        )
-                        .clicked()
-                    {
-                        self.tab = tab;
-                        if tab == Tab::History {
-                            self.refresh_history();
-                        }
-                    }
-                }
-            });
-        });
 
         eframe::egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                let (dot_rect, _) = ui.allocate_exact_size(
+                    eframe::egui::vec2(8.0, 8.0),
+                    eframe::egui::Sense::hover(),
+                );
+                let dot_color = if self.busy {
+                    eframe::egui::Color32::from_rgb(210, 153, 34)
+                } else {
+                    eframe::egui::Color32::from_rgb(46, 160, 67)
+                };
+                ui.painter()
+                    .circle_filled(dot_rect.center(), 4.0, dot_color);
                 ui.add_space(2.0);
                 if self.busy {
                     ui.spinner();
@@ -584,12 +766,33 @@ impl eframe::App for WinSetApp {
             });
         });
 
-        eframe::egui::CentralPanel::default().show(ui, |ui| match self.tab {
-            Tab::Home => self.home_view(ui),
-            Tab::Presets => self.presets_view(ui),
-            Tab::Manual => self.manual_view(ui),
-            Tab::Apps => self.apps_view(ui),
-            Tab::History => self.history_view(ui),
+        eframe::egui::CentralPanel::default().show(ui, |ui| {
+            // Subtle vertical gradient wash: layered material feel
+            // without a real backdrop effect.
+            let rect = ui.max_rect();
+            let top = palette(self.dark, "bg");
+            let bottom = palette(self.dark, "surface_alt");
+            let painter = ui.painter();
+            let steps = 24;
+            for i in 0..steps {
+                let y0 = rect.min.y + rect.height() * i as f32 / steps as f32;
+                let y1 = rect.min.y + rect.height() * (i + 1) as f32 / steps as f32;
+                painter.rect_filled(
+                    eframe::egui::Rect::from_min_max(
+                        eframe::egui::pos2(rect.min.x, y0),
+                        eframe::egui::pos2(rect.max.x, y1),
+                    ),
+                    eframe::egui::CornerRadius::ZERO,
+                    lerp_color(top, bottom, i as f32 / steps as f32),
+                );
+            }
+            match self.tab {
+                Tab::Home => self.home_view(ui),
+                Tab::Presets => self.presets_view(ui),
+                Tab::Manual => self.manual_view(ui),
+                Tab::Apps => self.apps_view(ui),
+                Tab::History => self.history_view(ui),
+            }
         });
 
         self.profile_import_window(ui.ctx());

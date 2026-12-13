@@ -60,7 +60,25 @@ impl WinSetApp {
                     }
                 }
                 if self.history_rows.is_empty() {
-                    ui.label("No changes recorded yet. Applied tweaks will appear here.");
+                    ui.add_space(56.0);
+                    ui.with_layout(
+                        eframe::egui::Layout::top_down(eframe::egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                eframe::egui::RichText::new("↺")
+                                    .size(34.0)
+                                    .color(crate::app::palette(self.dark, "muted")),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(
+                                eframe::egui::RichText::new("No changes recorded yet").strong(),
+                            );
+                            ui.label(
+                                eframe::egui::RichText::new("Applied tweaks will appear here.")
+                                    .color(crate::app::palette(self.dark, "muted")),
+                            );
+                        },
+                    );
                 }
             });
         ui.separator();
