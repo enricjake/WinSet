@@ -26,12 +26,19 @@ impl WinSetApp {
         ui.add_space(10.0);
 
         ui.group(|ui| {
+            ui.set_width(ui.available_width());
             ui.heading("Backup Apps");
             ui.checkbox(
                 &mut self.winget_include_versions,
                 "Pin exact installed versions (--include-versions) — may not restore on newer Windows",
             );
-            if ui.button("📦 Export Installed Apps…").clicked() {
+            if ui
+                .add_sized(
+                    [220.0, 24.0],
+                    eframe::egui::Button::new("📦 Export Installed Apps…"),
+                )
+                .clicked()
+            {
                 self.winget_export_dialog(ui.ctx());
             }
             ui.label(
@@ -41,12 +48,16 @@ impl WinSetApp {
         ui.add_space(10.0);
 
         ui.group(|ui| {
+            ui.set_width(ui.available_width());
             ui.heading("Restore Apps");
             ui.checkbox(
                 &mut self.winget_use_pinned,
                 "Use pinned versions from the backup (default: install latest)",
             );
-            if ui.button("📥 Import Apps…").clicked() {
+            if ui
+                .add_sized([220.0, 24.0], eframe::egui::Button::new("📥 Import Apps…"))
+                .clicked()
+            {
                 self.winget_import_dialog();
             }
             ui.label(
@@ -176,13 +187,9 @@ impl WinSetApp {
                     }
                     for source in sources {
                         let heading = match source.as_deref() {
-                            Some("msstore") => "Microsoft Store (msstore)",
-                            Some(other) => {
-                                // leak-free: format into owned string below
-                                let _ = other;
-                                "winget"
-                            }
-                            None => "No source",
+                            Some("msstore") => "Microsoft Store (msstore)".to_string(),
+                            Some(other) => format!("winget source: {other}"),
+                            None => "No source".to_string(),
                         };
                         ui.label(heading);
                         for (idx, pkg) in pending.packages.iter().enumerate() {

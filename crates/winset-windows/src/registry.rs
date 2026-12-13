@@ -64,8 +64,10 @@ mod win {
 #[cfg(windows)]
 fn decode_string_value(bytes: &[u8]) -> CoreResult<String> {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect();
     let units = trim_trailing_nuls(&units);
     String::from_utf16(units).map_err(|e| CoreError::Parse(format!("invalid UTF-16 string: {e}")))
@@ -111,8 +113,10 @@ fn decode(kind: u32, data: &[u8]) -> CoreResult<RegistryValue> {
         )))
     } else if kind == TYPE_MULTI_SZ.0 {
         let units: Vec<u16> = data
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let mut items = Vec::new();
         for part in units.split(|u| *u == 0) {

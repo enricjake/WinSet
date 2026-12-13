@@ -363,7 +363,7 @@ fn read_dword_windows(hive: Hive, subkey: &str, value: &str) -> Result<Option<u3
     use win::{open, wide};
     let key = match open(hive, subkey, false) {
         Ok(k) => k,
-        Err(PlatformError::Win32 { code, .. }) if code == 2 => return Ok(None),
+        Err(PlatformError::Win32 { code: 2, .. }) => return Ok(None),
         Err(e) => return Err(e),
     };
     // SAFETY: key handle is owned by `key` for the whole call.
@@ -386,7 +386,7 @@ fn write_dword_windows(
 fn delete_value_windows(hive: Hive, subkey: &str, value: &str) -> Result<bool, PlatformError> {
     let key = match win::open(hive, subkey, true) {
         Ok(k) => k,
-        Err(PlatformError::Win32 { code, .. }) if code == 2 => return Ok(false),
+        Err(PlatformError::Win32 { code: 2, .. }) => return Ok(false),
         Err(e) => return Err(e),
     };
     // SAFETY: key handle is owned by `key` for the whole call.

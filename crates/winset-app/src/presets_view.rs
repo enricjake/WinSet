@@ -9,7 +9,13 @@ impl WinSetApp {
     pub fn presets_view(&mut self, ui: &mut eframe::egui::Ui) {
         ui.heading("Configuration Presets");
         ui.horizontal(|ui| {
-            if ui.button("➕ Create Custom Preset").clicked() {
+            if ui
+                .add_sized(
+                    [176.0, 24.0],
+                    eframe::egui::Button::new("➕ Create Custom Preset"),
+                )
+                .clicked()
+            {
                 self.wizard = Some(crate::app::WizardState {
                     name: String::new(),
                     step2: false,
@@ -17,7 +23,13 @@ impl WinSetApp {
                     values: std::collections::HashMap::new(),
                 });
             }
-            if ui.button("[+] Create Presets Folder").clicked() {
+            if ui
+                .add_sized(
+                    [172.0, 24.0],
+                    eframe::egui::Button::new("[+] Create Presets Folder"),
+                )
+                .clicked()
+            {
                 if data::ensure_user_presets_dir() {
                     crate::app::open_with_default_app(&data::user_presets_dir());
                     self.user_presets = data::load_user_presets();
@@ -29,7 +41,10 @@ impl WinSetApp {
                     self.status = "Failed to create presets folder.".into();
                 }
             }
-            if ui.button("🔄 Refresh").clicked() {
+            if ui
+                .add_sized([92.0, 24.0], eframe::egui::Button::new("🔄 Refresh"))
+                .clicked()
+            {
                 self.user_presets = data::load_user_presets();
             }
         });
@@ -54,25 +69,75 @@ impl WinSetApp {
     }
 
     fn preset_cards(&mut self, ui: &mut eframe::egui::Ui, presets: &[(String, Preset)]) {
-        for chunk in presets.chunks(3) {
-            ui.horizontal(|ui| {
-                for (id, preset) in chunk {
-                    let mut clicked = false;
-                    ui.group(|ui| {
-                        ui.set_min_width(220.0);
-                        ui.heading(&preset.name);
-                        ui.label(&preset.description);
-                        clicked = ui.button("Apply Preset").clicked();
-                    });
-                    if clicked {
-                        let targets = self.targets_from_preset(preset);
-                        if targets.is_empty() {
-                            self.status = format!("Preset '{id}' has no applicable settings.");
-                        } else {
-                            let ctx = ui.ctx().clone();
-                            self.spawn_apply_targets(&ctx, preset.name.clone(), targets);
+        // Responsive grid: as many equal columns as fit at the minimum
+        // card width, capped at three so cards stay readable.
+        const MIN_CARD_WIDTH: f32 = 240.0;
+        let spacing = ui.spacing().item_spacing.x;
+        let available = ui.available_width().max(MIN_CARD_WIDTH);
+        let columns =
+            (((available + spacing) / (MIN_CARD_WIDTH + spacing)).floor() as usize).clamp(1, 3);
+
+        for chunk in presets.chunks(columns) {
+            // Reserve the same name/description height for every card in
+            // the row so the Apply buttons line up horizontally.
+            let card_width = available / chunk.len().max(1) as f32;
+            let est_lines = |text: &str, px_per_char: f32, max: usize| {
+                let chars = (card_width / px_per_char).floor().max(12.0);
+                ((text.chars().count() as f32 / chars).ceil() as usize).clamp(1, max)
+            };
+            let name_lines = chunk
+                .iter()
+                .map(|(_, p)| est_lines(&p.name, 9.0, 2))
+                .max()
+                .unwrap_or(1);
+            let desc_lines = chunk
+                .iter()
+                .map(|(_, p)| est_lines(&p.description, 7.0, 4))
+                .max()
+                .unwrap_or(1);
+            let name_height = name_lines as f32 * 22.0;
+            let desc_height = desc_lines as f32 * 17.0;
+            ui.columns(chunk.len(), |cols| {
+                for (column, (id, preset)) in cols.iter_mut().zip(chunk) {
+                    column.group(|ui| {
+                        ui.set_width(ui.available_width());
+                        ui.allocate_ui_with_layout(
+                            eframe::egui::vec2(ui.available_width(), name_height),
+                            eframe::egui::Layout::top_down(eframe::egui::Align::LEFT),
+                            |ui| {
+                                ui.add(
+                                    eframe::egui::Label::new(
+                                        eframe::egui::RichText::new(&preset.name)
+                                            .strong()
+                                            .size(18.0),
+                                    )
+                                    .wrap(),
+                                );
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            eframe::egui::vec2(ui.available_width(), desc_height),
+                            eframe::egui::Layout::top_down(eframe::egui::Align::LEFT),
+                            |ui| {
+                                ui.add(eframe::egui::Label::new(&preset.description).wrap());
+                            },
+                        );
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 24.0],
+                                eframe::egui::Button::new("Apply Preset"),
+                            )
+                            .clicked()
+                        {
+                            let targets = self.targets_from_preset(preset);
+                            if targets.is_empty() {
+                                self.status = format!("Preset '{id}' has no applicable settings.");
+                            } else {
+                                let ctx = ui.ctx().clone();
+                                self.spawn_apply_targets(&ctx, preset.name.clone(), targets);
+                            }
                         }
-                    }
+                    });
                 }
             });
             ui.add_space(6.0);

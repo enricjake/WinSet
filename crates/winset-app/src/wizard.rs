@@ -65,7 +65,7 @@ impl WinSetApp {
                                             wizard
                                                 .values
                                                 .entry(idx)
-                                                .or_insert_with(|| Self::display_value(&current));
+                                                .or_insert_with(|| Self::editable_value(&current));
                                         }
                                         wizard.step2 = true;
                                     }
@@ -151,6 +151,12 @@ impl WinSetApp {
         for &idx in &wizard.selected {
             let setting = &self.settings[idx];
             let text = wizard.values.get(&idx).map(|s| s.as_str()).unwrap_or("");
+            let absent = self.current.get(&idx).cloned().flatten().is_none();
+            if text.is_empty() && absent {
+                // Untouched missing value: leave it absent instead of
+                // writing an empty string.
+                continue;
+            }
             match parse_typed_text(setting.value_type, text) {
                 Ok(value) => targets.push(ApplyTarget {
                     id: setting.id.clone(),
@@ -166,6 +172,10 @@ impl WinSetApp {
                     return None;
                 }
             }
+        }
+        if targets.is_empty() {
+            self.status = "No values entered; nothing was applied.".into();
+            return None;
         }
         Some(targets)
     }
@@ -191,6 +201,10 @@ impl WinSetApp {
         for &idx in &wizard.selected {
             let setting = &self.settings[idx];
             let text = wizard.values.get(&idx).map(|s| s.as_str()).unwrap_or("");
+            let absent = self.current.get(&idx).cloned().flatten().is_none();
+            if text.is_empty() && absent {
+                continue;
+            }
             let Ok(value) = parse_typed_text(setting.value_type, text) else {
                 return format!("Invalid value for '{}'.", setting.name);
             };
@@ -215,6 +229,9 @@ impl WinSetApp {
         }
         if !crate::data::ensure_user_presets_dir() {
             return "Failed to create presets folder.".into();
+        }
+        if profile.settings.is_empty() {
+            return "No values entered for the selected settings.".into();
         }
         let slug: String = name
             .chars()

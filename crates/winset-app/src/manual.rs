@@ -120,7 +120,10 @@ impl WinSetApp {
                 self.setting_control(ui, index, &setting);
                 if ui.button("Apply").clicked() {
                     match self.parse_edited_value(index, &setting) {
-                        Ok(value) => self.apply_setting_now(index, value),
+                        Ok(Some(value)) => self.apply_setting_now(index, value),
+                        Ok(None) => {
+                            self.status = "No value entered; nothing was applied.".to_string();
+                        }
                         Err(e) => self.status = format!("Invalid value: {e}"),
                     }
                 }
@@ -173,25 +176,37 @@ impl WinSetApp {
         }
         // Text fallback (also used for numeric when no range/options).
         let text = self.edit_text.entry(index).or_insert_with(|| {
-            Self::display_value(&self.current.get(&index).cloned().unwrap_or(None))
+            Self::editable_value(&self.current.get(&index).cloned().unwrap_or(None))
         });
-        ui.add(eframe::egui::TextEdit::singleline(text).hint_text("value"));
+        let response =
+            ui.add(eframe::egui::TextEdit::singleline(text).hint_text("N/A (value not set)"));
+        if response.changed() {
+            self.edited.insert(index);
+        }
     }
 
-    fn parse_edited_value(&self, index: usize, setting: &Setting) -> Result<RegistryValue, String> {
+    fn parse_edited_value(
+        &self,
+        index: usize,
+        setting: &Setting,
+    ) -> Result<Option<RegistryValue>, String> {
         if let Some(choice) = self.choice.get(&index) {
-            return parse_typed_text(setting.value_type, choice);
+            return parse_typed_text(setting.value_type, choice).map(Some);
         }
         if self.numeric.contains_key(&index) && setting.range.is_some() {
             let n = self.numeric[&index];
-            return Ok(match setting.value_type {
+            return Ok(Some(match setting.value_type {
                 RegistryValueType::DWord => RegistryValue::DWord(n as u32),
                 RegistryValueType::QWord => RegistryValue::QWord(n as u64),
                 _ => RegistryValue::Sz(n.to_string()),
-            });
+            }));
         }
-        let text = self.edit_text.get(&index).map(|s| s.as_str()).unwrap_or("");
-        parse_typed_text(setting.value_type, text)
+        let text = self.edit_text.get(&index).map(String::as_str).unwrap_or("");
+        let absent = self.current.get(&index).cloned().flatten().is_none();
+        if should_skip_absent_apply(text, absent, self.edited.contains(&index)) {
+            return Ok(None);
+        }
+        parse_typed_text(setting.value_type, text).map(Some)
     }
 
     /// Targets for applying a whole profile/preset selection.
@@ -229,38 +244,28 @@ impl WinSetApp {
 
 /// Parse a text edit into a typed registry value.
 pub fn parse_typed_text(ty: RegistryValueType, text: &str) -> Result<RegistryValue, String> {
-    Ok(match ty {
-        RegistryValueType::Sz => RegistryValue::Sz(text.to_string()),
-        RegistryValueType::ExpandSz => RegistryValue::ExpandSz(text.to_string()),
-        RegistryValueType::DWord => RegistryValue::DWord(
-            text.trim()
-                .parse::<u32>()
-                .map_err(|_| format!("not a valid REG_DWORD: {text:?}"))?,
-        ),
-        RegistryValueType::QWord => RegistryValue::QWord(
-            text.trim()
-                .parse::<u64>()
-                .map_err(|_| format!("not a valid REG_QWORD: {text:?}"))?,
-        ),
-        RegistryValueType::MultiSz => RegistryValue::MultiSz(
-            text.split(';')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
-        ),
-        RegistryValueType::Binary => {
-            let hex: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-            if hex.is_empty() {
-                RegistryValue::Binary(Vec::new())
-            } else if hex.len().is_multiple_of(2) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-                let bytes = (0..hex.len())
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                    .collect();
-                RegistryValue::Binary(bytes)
-            } else {
-                RegistryValue::Binary(text.as_bytes().to_vec())
-            }
-        }
-    })
+    winset_core::value_text::parse_value_text(ty, text).map_err(|e| e.to_string())
+}
+
+/// An absent value with an untouched empty field must not be written.
+/// Any edit (even back to empty) makes the write intentional.
+fn should_skip_absent_apply(text: &str, absent: bool, edited: bool) -> bool {
+    text.is_empty() && absent && !edited
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untouched_missing_value_is_not_applied() {
+        assert!(should_skip_absent_apply("", true, false));
+    }
+
+    #[test]
+    fn typing_or_existing_values_are_applied() {
+        assert!(!should_skip_absent_apply("1", true, false));
+        assert!(!should_skip_absent_apply("", false, false));
+        assert!(!should_skip_absent_apply("", true, true));
+    }
 }

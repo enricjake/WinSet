@@ -221,7 +221,9 @@ pub fn build_filtered_export(
             .get("SourceDetails")
             .and_then(|d| d.get("Name"))
             .and_then(|v| v.as_str())
-            .map(str::to_string);
+            // Package sources are normalised to lower-case in
+            // `WingetPackage::new`; match export casing to that.
+            .map(|name| name.trim().to_lowercase());
         let mut kept = Vec::new();
         if let Some(packages) = source.get("Packages").and_then(|v| v.as_array()) {
             for entry in packages {
@@ -321,28 +323,116 @@ impl WingetRunner {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to run winget: {e}"))?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or("failed to capture winget stdout")?;
+        let mut stderr = child
+            .stderr
+            .take()
+            .ok_or("failed to capture winget stderr")?;
+        // Drain both pipes on their own threads while the child runs.
+        // A full pipe buffer would otherwise block winget forever while
+        // this thread polls `try_wait`. Readers forward chunks over a
+        // channel; after the child exits we drain only briefly instead
+        // of joining the readers, because a detached grandchild (e.g.
+        // winget's installer host) may inherit the pipe write-end and
+        // keep it open indefinitely, so EOF may never arrive.
+        let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
+        let tx_out = tx.clone();
+        let tx_err = tx.clone();
+        let _stdout_reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match std::io::Read::read(&mut stdout, &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx_out.send((true, buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let _stderr_reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match std::io::Read::read(&mut stderr, &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx_err.send((false, buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        drop(tx);
+        let mut out_buf: Vec<u8> = Vec::new();
+        let mut err_buf: Vec<u8> = Vec::new();
+        let drain = |rx: &std::sync::mpsc::Receiver<(bool, Vec<u8>)>,
+                     out_buf: &mut Vec<u8>,
+                     err_buf: &mut Vec<u8>| {
+            while let Ok((is_stdout, chunk)) = rx.try_recv() {
+                if is_stdout {
+                    out_buf.extend_from_slice(&chunk);
+                } else {
+                    err_buf.extend_from_slice(&chunk);
+                }
+            }
+        };
+        let grace_drain = |rx: &std::sync::mpsc::Receiver<(bool, Vec<u8>)>,
+                           out_buf: &mut Vec<u8>,
+                           err_buf: &mut Vec<u8>| {
+            let deadline = Instant::now() + Duration::from_millis(500);
+            loop {
+                match rx.recv_timeout(Duration::from_millis(25)) {
+                    Ok((is_stdout, chunk)) => {
+                        if is_stdout {
+                            out_buf.extend_from_slice(&chunk);
+                        } else {
+                            err_buf.extend_from_slice(&chunk);
+                        }
+                        if Instant::now() >= deadline {
+                            break;
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if Instant::now() >= deadline {
+                            break;
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        };
         let deadline = Instant::now() + timeout;
-        loop {
+        let status = loop {
             match child.try_wait() {
-                Ok(Some(_)) => break,
+                Ok(Some(status)) => break status,
                 Ok(None) => {
+                    drain(&rx, &mut out_buf, &mut err_buf);
                     if Instant::now() >= deadline {
                         let _ = child.kill();
                         let _ = child.wait();
+                        grace_drain(&rx, &mut out_buf, &mut err_buf);
                         return Err(format!("winget timed out after {}s", timeout.as_secs()));
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
-                Err(e) => return Err(format!("waiting on winget failed: {e}")),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    grace_drain(&rx, &mut out_buf, &mut err_buf);
+                    return Err(format!("waiting on winget failed: {e}"));
+                }
             }
-        }
-        let output = child
-            .wait_with_output()
-            .map_err(|e| format!("collecting winget output failed: {e}"))?;
+        };
+        grace_drain(&rx, &mut out_buf, &mut err_buf);
         Ok((
-            output.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
+            status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out_buf).into_owned(),
+            String::from_utf8_lossy(&err_buf).into_owned(),
         ))
     }
 
@@ -646,7 +736,7 @@ impl WingetRunner {
                 .join("\n")
                 + "\n"
         };
-        let _ = std::fs::write(&log_path, log_content);
+        let log_write = std::fs::write(&log_path, log_content);
         let mut message = format!(
             "Installed {} of {} packages.",
             succeeded.len(),
@@ -659,12 +749,19 @@ impl WingetRunner {
                 REINSTALL_LOG_FILENAME
             ));
         }
+        let log_path = match log_write {
+            Ok(()) => Some(log_path),
+            Err(e) => {
+                message.push_str(&format!(" Could not write the reinstall log: {e}."));
+                None
+            }
+        };
         ImportResult {
             success: failed.is_empty(),
             message,
             succeeded,
             failed,
-            log_path: Some(log_path),
+            log_path,
         }
     }
 }
@@ -714,6 +811,53 @@ mod tests {
         assert_eq!(
             format_installed_list(&pkgs),
             "7zip.7zip --version 26.06  # winget\n"
+        );
+    }
+
+    #[test]
+    fn filtered_export_matches_source_names_case_insensitively() {
+        let data = serde_json::json!({
+            "Sources": [{
+                "SourceDetails": { "Name": "Winget" },
+                "Packages": [
+                    { "PackageIdentifier": "Git.Git", "Version": "2.56.1.2" },
+                    { "PackageIdentifier": "Other.App", "Version": "1.0" }
+                ]
+            }]
+        });
+        let selected = vec![WingetPackage::new(
+            "Git.Git",
+            Some("2.56.1.2".to_string()),
+            Some("winget".to_string()),
+        )
+        .unwrap()];
+        let filtered = build_filtered_export(&data, &selected, true).unwrap();
+        let packages = filtered["Sources"][0]["Packages"].as_array().unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0]["PackageIdentifier"], "Git.Git");
+        assert!(packages[0].get("Version").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runner_drains_more_than_a_pipe_buffer() {
+        // Regression test for the try_wait/wait_with_output deadlock:
+        // cmd writes ~660 KB of stdout, far past the 64 KB pipe buffer.
+        let runner = WingetRunner::new(PathBuf::from("cmd.exe"));
+        let (code, stdout, _stderr) = runner
+            .run(
+                &[
+                    "/c",
+                    "for /L %i in (1,1,20000) do @echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                ],
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        assert_eq!(code, 0);
+        assert!(
+            stdout.len() > 64 * 1024,
+            "stdout was {} bytes",
+            stdout.len()
         );
     }
 }

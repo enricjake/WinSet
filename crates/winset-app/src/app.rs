@@ -72,6 +72,9 @@ pub struct WinSetApp {
     pub edit_text: HashMap<usize, String>,
     pub choice: HashMap<usize, String>,
     pub numeric: HashMap<usize, f64>,
+    /// Rows whose editor the user has actually changed since the last
+    /// refresh. Absent rows only stay unapplied while untouched.
+    pub edited: HashSet<usize>,
 
     pub builtin_presets: Vec<(String, Preset)>,
     pub user_presets: Vec<(String, Preset)>,
@@ -79,6 +82,8 @@ pub struct WinSetApp {
 
     pub history_rows: Vec<crate::history::HistoryRow>,
     pub selected_history: Option<i64>,
+    /// Change awaiting revert confirmation.
+    pub pending_revert: Option<i64>,
 
     pub winget_exe: Option<PathBuf>,
     pub winget_include_versions: bool,
@@ -152,11 +157,13 @@ impl WinSetApp {
             edit_text: HashMap::new(),
             choice: HashMap::new(),
             numeric: HashMap::new(),
+            edited: HashSet::new(),
             builtin_presets: data::builtin_presets(),
             user_presets: data::load_user_presets(),
             wizard: None,
             history_rows: Vec::new(),
             selected_history: None,
+            pending_revert: None,
             winget_exe: winget::find_winget(),
             winget_include_versions: false,
             winget_use_pinned: false,
@@ -193,6 +200,19 @@ impl WinSetApp {
         }
     }
 
+    /// Re-read current values without touching edit buffers or status.
+    /// Called when a background batch task finishes so Manual, the
+    /// wizard, and profile export don't keep showing pre-apply values.
+    pub fn refresh_current_cache(&mut self) {
+        let backend = WindowsRegistry;
+        for (i, setting) in self.settings.iter().enumerate() {
+            if let Ok(v) = backend.read_value(setting.hive, &setting.key_path, &setting.value_name)
+            {
+                self.current.insert(i, v);
+            }
+        }
+    }
+
     pub fn reload_current_values(&mut self) {
         let backend = WindowsRegistry;
         for (i, setting) in self.settings.iter().enumerate() {
@@ -203,6 +223,8 @@ impl WinSetApp {
         }
         self.edit_text.clear();
         self.choice.clear();
+        self.numeric.clear();
+        self.edited.clear();
         self.status = "Current values refreshed.".into();
     }
 
@@ -237,6 +259,7 @@ impl WinSetApp {
                     self.status = msg;
                     self.busy = false;
                     self.task_rx = None;
+                    self.refresh_current_cache();
                     self.refresh_history();
                     break;
                 }
@@ -247,18 +270,13 @@ impl WinSetApp {
 
     /// Display string for a registry value (history + current column).
     pub fn display_value(value: &Option<RegistryValue>) -> String {
-        match value {
-            None => "N/A".to_string(),
-            Some(RegistryValue::Sz(s)) | Some(RegistryValue::ExpandSz(s)) => s.clone(),
-            Some(RegistryValue::DWord(n)) => n.to_string(),
-            Some(RegistryValue::QWord(n)) => n.to_string(),
-            Some(RegistryValue::Binary(bytes)) => bytes
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<Vec<_>>()
-                .join(""),
-            Some(RegistryValue::MultiSz(items)) => items.join("; "),
-        }
+        winset_core::value_text::format_optional(value).unwrap_or_else(|| "N/A".to_string())
+    }
+
+    /// Prefill for an editable field: absent values stay empty so an
+    /// untouched Apply cannot write the literal string `"N/A"`.
+    pub fn editable_value(value: &Option<RegistryValue>) -> String {
+        winset_core::value_text::format_optional(value).unwrap_or_default()
     }
 
     /// Synchronous single-setting apply (instant registry writes).
@@ -272,6 +290,8 @@ impl WinSetApp {
             backend.write_value(setting.hive, &setting.key_path, &setting.value_name, &value);
         let success = result.is_ok();
         if let Ok(store) = HistoryStore::open_default() {
+            let old_text = winset_core::value_text::format_optional(&old);
+            let new_text = winset_core::value_text::format_optional(&Some(value.clone()));
             let _ = store.log_change(
                 &setting.id,
                 &setting.name,
@@ -279,8 +299,8 @@ impl WinSetApp {
                 &setting.key_path,
                 &setting.value_name,
                 setting.value_type.registry_name(),
-                Some(&Self::display_value(&old)),
-                Some(&Self::display_value(&Some(value.clone()))),
+                old_text.as_deref(),
+                new_text.as_deref(),
                 success,
             );
         }
@@ -331,6 +351,9 @@ impl WinSetApp {
                 );
                 let success = result.is_ok();
                 if let Some(store) = &store {
+                    let old_text = winset_core::value_text::format_optional(&old);
+                    let new_text =
+                        winset_core::value_text::format_optional(&Some(target.value.clone()));
                     let _ = store.log_change(
                         &target.id,
                         &target.name,
@@ -338,8 +361,8 @@ impl WinSetApp {
                         &target.key_path,
                         &target.value_name,
                         target.value_type.registry_name(),
-                        Some(&Self::display_value(&old)),
-                        Some(&Self::display_value(&Some(target.value.clone()))),
+                        old_text.as_deref(),
+                        new_text.as_deref(),
                         success,
                     );
                 }
@@ -435,7 +458,9 @@ impl WinSetApp {
 pub fn open_with_default_app(path: &Path) {
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new(path).spawn();
+        // `Command::new(path)` cannot spawn a directory. explorer.exe
+        // opens folders (and hands files to their default handler).
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
     }
     #[cfg(not(windows))]
     {
@@ -470,7 +495,10 @@ impl eframe::App for WinSetApp {
                         } else {
                             "☾ Dark mode"
                         };
-                        if ui.button(label).clicked() {
+                        if ui
+                            .add_sized([112.0, 24.0], eframe::egui::Button::new(label))
+                            .clicked()
+                        {
                             self.toggle_theme(ui.ctx());
                         }
                     },
@@ -528,14 +556,27 @@ impl WinSetApp {
                 });
                 ui.add_space(12.0);
                 ui.group(|ui| {
+                    ui.set_width(224.0);
                     ui.heading("Quick Actions");
-                    if ui.button("📤 Export Settings").clicked() {
+                    if ui
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📤 Export Settings"))
+                        .clicked()
+                    {
                         self.export_profile_dialog();
                     }
-                    if ui.button("📥 Import Settings").clicked() {
+                    if ui
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📥 Import Settings"))
+                        .clicked()
+                    {
                         self.import_profile_dialog();
                     }
-                    if ui.button("🔄 Create Restore Point").clicked() {
+                    if ui
+                        .add_sized(
+                            [200.0, 24.0],
+                            eframe::egui::Button::new("🔄 Create Restore Point"),
+                        )
+                        .clicked()
+                    {
                         let ctx = ui.ctx().clone();
                         self.spawn_task(&ctx, move |tx| {
                             let _ = tx.send(TaskMsg::Progress("Creating restore point…".into()));
@@ -548,17 +589,24 @@ impl WinSetApp {
                             }
                         });
                     }
-                    if ui.button("📦 Backup Winget Apps").clicked() {
+                    if ui
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📦 Backup Winget Apps"))
+                        .clicked()
+                    {
                         self.tab = Tab::Apps;
                         self.winget_export_dialog(ui.ctx());
                     }
-                    if ui.button("📥 Restore Winget Apps").clicked() {
+                    if ui
+                        .add_sized([200.0, 24.0], eframe::egui::Button::new("📥 Restore Winget Apps"))
+                        .clicked()
+                    {
                         self.tab = Tab::Apps;
                         self.winget_import_dialog();
                     }
                 });
                 ui.add_space(12.0);
                 ui.group(|ui| {
+                    ui.set_width(224.0);
                     ui.heading("System Tools");
                     for (label, tool) in [
                         ("⚙️ Control Panel", "control"),
@@ -568,7 +616,10 @@ impl WinSetApp {
                         ("🔍 Programs & Features", "appwiz.cpl"),
                         ("🌐 Network Settings", "ncpa.cpl"),
                     ] {
-                        if ui.button(label).clicked() {
+                        if ui
+                            .add_sized([200.0, 24.0], eframe::egui::Button::new(label))
+                            .clicked()
+                        {
                             launch_tool(tool);
                             self.status = format!("Opened {tool}");
                         }

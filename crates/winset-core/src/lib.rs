@@ -13,6 +13,7 @@ pub mod profile;
 pub mod settings;
 pub mod theme;
 pub mod validate;
+pub mod value_text;
 
 use thiserror::Error;
 
