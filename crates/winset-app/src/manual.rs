@@ -52,10 +52,11 @@ impl WinSetApp {
                     eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                     |ui| {
                         // right-to-left: first added sits at the right edge.
+                        let field_width = (ui.available_width() * 0.45).clamp(170.0, 360.0);
                         ui.add(
                             eframe::egui::TextEdit::singleline(&mut self.search)
                                 .hint_text("Search settings…")
-                                .desired_width(220.0),
+                                .desired_width(field_width),
                         );
                         ui.label("Search:");
                         if ui
@@ -129,16 +130,19 @@ impl WinSetApp {
                     self.expanded.insert(index);
                 }
             }
-            ui.label(format!(
-                "{}  ·  Current: {}",
-                setting.name,
-                Self::display_value(&current)
-            ));
+            ui.add(
+                eframe::egui::Label::new(format!(
+                    "{}  ·  Current: {}",
+                    setting.name,
+                    Self::display_value(&current)
+                ))
+                .wrap(),
+            );
         });
         if is_open {
             ui.indent(index, |ui| {
                 if !setting.description.is_empty() {
-                    ui.label(&setting.description);
+                    ui.add(eframe::egui::Label::new(&setting.description).wrap());
                 }
                 self.setting_control(ui, index, &setting);
                 if ui.button("Apply").clicked() {
@@ -201,8 +205,12 @@ impl WinSetApp {
         let text = self.edit_text.entry(index).or_insert_with(|| {
             Self::editable_value(&self.current.get(&index).cloned().unwrap_or(None))
         });
-        let response =
-            ui.add(eframe::egui::TextEdit::singleline(text).hint_text("N/A (value not set)"));
+        let edit_width = (ui.available_width() * 0.65).clamp(200.0, 560.0);
+        let response = ui.add(
+            eframe::egui::TextEdit::singleline(text)
+                .hint_text("N/A (value not set)")
+                .desired_width(edit_width),
+        );
         if response.changed() {
             self.edited.insert(index);
         }

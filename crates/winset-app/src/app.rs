@@ -588,11 +588,12 @@ impl eframe::App for WinSetApp {
             }
         }
 
-        let nav_frame =
-            eframe::egui::Frame::side_top_panel(ui.style()).fill(palette(self.dark, "surface_alt"));
+        let nav_frame = eframe::egui::Frame::side_top_panel(ui.style())
+            .fill(palette(self.dark, "surface_alt"))
+            .inner_margin(eframe::egui::Margin::symmetric(12, 12));
         eframe::egui::Panel::left("nav")
             .frame(nav_frame)
-            .exact_size(188.0)
+            .exact_size(212.0)
             .resizable(false)
             .show(ui, |ui| {
                 let nav_width = ui.available_width();
@@ -662,40 +663,51 @@ impl eframe::App for WinSetApp {
                 );
             });
 
-        eframe::egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                let (dot_rect, _) = ui.allocate_exact_size(
-                    eframe::egui::vec2(8.0, 8.0),
-                    eframe::egui::Sense::hover(),
-                );
-                let dot_color = if self.busy {
-                    eframe::egui::Color32::from_rgb(210, 153, 34)
-                } else {
-                    eframe::egui::Color32::from_rgb(46, 160, 67)
-                };
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-                ui.add_space(2.0);
-                if self.busy {
-                    ui.spinner();
-                }
-                ui.label(
-                    eframe::egui::RichText::new(&self.status).color(palette(self.dark, "muted")),
-                );
+        eframe::egui::Panel::bottom("status")
+            .frame(
+                eframe::egui::Frame::side_top_panel(ui.style())
+                    .inner_margin(eframe::egui::Margin::symmetric(12, 6)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    let (dot_rect, _) = ui.allocate_exact_size(
+                        eframe::egui::vec2(8.0, 8.0),
+                        eframe::egui::Sense::hover(),
+                    );
+                    let dot_color = if self.busy {
+                        eframe::egui::Color32::from_rgb(210, 153, 34)
+                    } else {
+                        eframe::egui::Color32::from_rgb(46, 160, 67)
+                    };
+                    ui.painter()
+                        .circle_filled(dot_rect.center(), 4.0, dot_color);
+                    ui.add_space(2.0);
+                    if self.busy {
+                        ui.spinner();
+                    }
+                    ui.label(
+                        eframe::egui::RichText::new(&self.status)
+                            .color(palette(self.dark, "muted")),
+                    );
+                });
             });
-        });
 
-        eframe::egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_space(6.0);
-            match self.tab {
-                Tab::Home => self.home_view(ui),
-                Tab::Presets => self.presets_view(ui),
-                Tab::Manual => self.manual_view(ui),
-                Tab::Apps => self.apps_view(ui),
-                Tab::History => self.history_view(ui),
-            }
-        });
+        eframe::egui::CentralPanel::default()
+            .frame(
+                eframe::egui::Frame::central_panel(ui.style())
+                    .inner_margin(eframe::egui::Margin::same(16)),
+            )
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                match self.tab {
+                    Tab::Home => self.home_view(ui),
+                    Tab::Presets => self.presets_view(ui),
+                    Tab::Manual => self.manual_view(ui),
+                    Tab::Apps => self.apps_view(ui),
+                    Tab::History => self.history_view(ui),
+                }
+            });
 
         self.profile_import_window(ui.ctx());
         self.preset_wizard_window(ui.ctx());
@@ -718,82 +730,115 @@ impl WinSetApp {
                     .color(palette(self.dark, "muted")),
                 );
                 ui.add_space(14.0);
-                let _ = card_frame(
-                    ui.visuals().window_fill,
-                    ui.visuals().widgets.noninteractive.bg_stroke.color,
-                )
-                .show(ui, |ui| {
-                    ui.set_width(224.0);
-                    section_heading(ui, "Quick Actions", 14.0);
-                    if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Export Settings"))
-                        .clicked()
-                    {
-                        self.export_profile_dialog();
-                    }
-                    if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Import Settings"))
-                        .clicked()
-                    {
-                        self.import_profile_dialog();
-                    }
-                    if ui
-                        .add_sized(
-                            [200.0, 24.0],
-                            eframe::egui::Button::new("Create Restore Point"),
-                        )
-                        .clicked()
-                    {
-                        let ctx = ui.ctx().clone();
-                        self.spawn_task(&ctx, move |tx| {
-                            let _ = tx.send(TaskMsg::Progress("Creating restore point…".into()));
-                            match winset_windows::system::create_restore_point(
-                                "WinSet Manual Restore Point",
-                            ) {
-                                Ok(true) => "Restore point created.".to_string(),
-                                Ok(false) => "Restore point not created (not administrator).".to_string(),
-                                Err(e) => format!("Restore point failed: {e}"),
-                            }
-                        });
-                    }
-                    if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Backup Winget Apps"))
-                        .clicked()
-                    {
-                        self.tab = Tab::Apps;
-                        self.winget_export_dialog(ui.ctx());
-                    }
-                    if ui
-                        .add_sized([200.0, 24.0], eframe::egui::Button::new("Restore Winget Apps"))
-                        .clicked()
-                    {
-                        self.tab = Tab::Apps;
-                        self.winget_import_dialog();
-                    }
-                });
-                ui.add_space(12.0);
-                let _ = card_frame(
-                    ui.visuals().window_fill,
-                    ui.visuals().widgets.noninteractive.bg_stroke.color,
-                )
-                .show(ui, |ui| {
-                    ui.set_width(224.0);
-                    section_heading(ui, "System Tools", 14.0);
-                    for (label, tool) in [
-                        ("Control Panel", "control"),
-                        ("Services", "services.msc"),
-                        ("MSConfig", "msconfig.exe"),
-                        ("Task Manager", "taskmgr"),
-                        ("Programs & Features", "appwiz.cpl"),
-                        ("Network Settings", "ncpa.cpl"),
-                    ] {
+                let fill = ui.visuals().window_fill;
+                let stroke = ui.visuals().widgets.noninteractive.bg_stroke.color;
+                let stats = [
+                    (self.settings.len().to_string(), "Settings"),
+                    (
+                        format!("{}", self.builtin_presets.len() + self.user_presets.len()),
+                        "Presets",
+                    ),
+                    (self.history_rows.len().to_string(), "Recorded changes"),
+                ];
+                ui.columns(2, |cols| {
+                    let _ = card_frame(fill, stroke).show(&mut cols[0], |ui| {
+                        ui.set_width(ui.available_width());
+                        section_heading(ui, "Quick Actions", 14.0);
                         if ui
-                            .add_sized([200.0, 24.0], eframe::egui::Button::new(label))
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                eframe::egui::Button::new("Export Settings"),
+                            )
                             .clicked()
                         {
-                            launch_tool(tool);
-                            self.status = format!("Opened {tool}");
+                            self.export_profile_dialog();
                         }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                eframe::egui::Button::new("Import Settings"),
+                            )
+                            .clicked()
+                        {
+                            self.import_profile_dialog();
+                        }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                eframe::egui::Button::new("Create Restore Point"),
+                            )
+                            .clicked()
+                        {
+                            let ctx = ui.ctx().clone();
+                            self.spawn_task(&ctx, move |tx| {
+                                let _ = tx.send(TaskMsg::Progress("Creating restore point…".into()));
+                                match winset_windows::system::create_restore_point(
+                                    "WinSet Manual Restore Point",
+                                ) {
+                                    Ok(true) => "Restore point created.".to_string(),
+                                    Ok(false) => "Restore point not created (not administrator).".to_string(),
+                                    Err(e) => format!("Restore point failed: {e}"),
+                                }
+                            });
+                        }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                eframe::egui::Button::new("Backup Winget Apps"),
+                            )
+                            .clicked()
+                        {
+                            self.tab = Tab::Apps;
+                            self.winget_export_dialog(ui.ctx());
+                        }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                eframe::egui::Button::new("Restore Winget Apps"),
+                            )
+                            .clicked()
+                        {
+                            self.tab = Tab::Apps;
+                            self.winget_import_dialog();
+                        }
+                        // Match the six-row System Tools card height.
+                        ui.add_space(32.0 + ui.spacing().item_spacing.y);
+                    });
+                    let _ = card_frame(fill, stroke).show(&mut cols[1], |ui| {
+                        ui.set_width(ui.available_width());
+                        section_heading(ui, "System Tools", 14.0);
+                        for (label, tool) in [
+                            ("Control Panel", "control"),
+                            ("Services", "services.msc"),
+                            ("MSConfig", "msconfig.exe"),
+                            ("Task Manager", "taskmgr"),
+                            ("Programs & Features", "appwiz.cpl"),
+                            ("Network Settings", "ncpa.cpl"),
+                        ] {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 32.0],
+                                    eframe::egui::Button::new(label),
+                                )
+                                .clicked()
+                            {
+                                launch_tool(tool);
+                                self.status = format!("Opened {tool}");
+                            }
+                        }
+                    });
+                });
+                ui.add_space(14.0);
+                ui.columns(3, |cols| {
+                    for (idx, (value, caption)) in stats.iter().enumerate() {
+                        let _ = card_frame(fill, stroke).show(&mut cols[idx], |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(eframe::egui::RichText::new(value).strong().size(22.0));
+                            ui.label(
+                                eframe::egui::RichText::new(*caption)
+                                    .color(palette(self.dark, "muted")),
+                            );
+                        });
                     }
                 });
             });
