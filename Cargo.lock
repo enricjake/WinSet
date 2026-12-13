@@ -4467,6 +4467,7 @@ version = "0.0.1-alpha"
 dependencies = [
  "base64",
  "eframe",
+ "raw-window-handle",
  "regex",
  "rfd",
  "rusqlite",
