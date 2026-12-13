@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 impl WinSetApp {
     pub fn apps_view(&mut self, ui: &mut eframe::egui::Ui) {
-        crate::app::section_heading(ui, "Installed Apps (Winget)", 18.0);
+        crate::app::section_heading(ui, "Installed Apps (Winget)", 20.0);
         ui.label(
             "Back up every app installed through Winget (and the Microsoft Store) so a fresh Windows install can be restored with one import.",
         );
@@ -25,9 +25,13 @@ impl WinSetApp {
         }
         ui.add_space(10.0);
 
-        ui.group(|ui| {
+        let _ = crate::app::card_frame(
+            ui.visuals().window_fill,
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        )
+        .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            crate::app::section_heading(ui, "Backup Apps", 15.0);
+            crate::app::section_heading(ui, "Backup Apps", 14.0);
             ui.checkbox(
                 &mut self.winget_include_versions,
                 "Pin exact installed versions (--include-versions) — may not restore on newer Windows",
@@ -47,9 +51,13 @@ impl WinSetApp {
         });
         ui.add_space(10.0);
 
-        ui.group(|ui| {
+        let _ = crate::app::card_frame(
+            ui.visuals().window_fill,
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        )
+        .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            crate::app::section_heading(ui, "Restore Apps", 15.0);
+            crate::app::section_heading(ui, "Restore Apps", 14.0);
             ui.checkbox(
                 &mut self.winget_use_pinned,
                 "Use pinned versions from the backup (default: install latest)",

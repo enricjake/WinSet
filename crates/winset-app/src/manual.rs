@@ -43,7 +43,7 @@ impl WinSetApp {
             ui.add(eframe::egui::Label::new(
                 eframe::egui::RichText::new("Manual Configuration")
                     .strong()
-                    .size(18.0),
+                    .size(20.0),
             ));
             ui.with_layout(
                 eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
@@ -88,17 +88,23 @@ impl WinSetApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (category_name, rows) in &groups {
-                    ui.add(eframe::egui::Label::new(
-                        eframe::egui::RichText::new(category_name)
-                            .strong()
-                            .size(15.0)
-                            .color(crate::app::palette(self.dark, "accent")),
-                    ));
-                    ui.separator();
-                    for &index in rows {
-                        self.setting_row(ui, index, searching);
-                    }
-                    ui.add_space(8.0);
+                    let _ = crate::app::card_frame(
+                        ui.visuals().window_fill,
+                        ui.visuals().widgets.noninteractive.bg_stroke.color,
+                    )
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(eframe::egui::Label::new(
+                            eframe::egui::RichText::new(category_name)
+                                .strong()
+                                .size(14.0),
+                        ));
+                        ui.add_space(4.0);
+                        for &index in rows {
+                            self.setting_row(ui, index, searching);
+                        }
+                    });
+                    ui.add_space(10.0);
                 }
                 if groups.is_empty() {
                     ui.label("No settings match your search.");

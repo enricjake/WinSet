@@ -12,7 +12,7 @@ impl WinSetApp {
             ui.add(eframe::egui::Label::new(
                 eframe::egui::RichText::new("Change History")
                     .strong()
-                    .size(18.0),
+                    .size(20.0),
             ));
             ui.with_layout(
                 eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),

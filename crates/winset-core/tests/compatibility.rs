@@ -120,10 +120,13 @@ fn battery_preset_parses_as_rich_profile_style() {
 }
 
 #[test]
-fn theme_palettes_match_python_values() {
+fn theme_palettes_are_fluent_aligned() {
+    // Intentionally supersedes the Python-era palette (the Tkinter GUI
+    // was deleted at cutover): dark is now neutral Fluent gray with
+    // the system-style blue accent.
     let themes = themes();
-    assert_eq!(themes["dark"]["bg"], "#0f1117");
-    assert_eq!(themes["dark"]["accent"], "#4fc3f7");
+    assert_eq!(themes["dark"]["bg"], "#202020");
+    assert_eq!(themes["dark"]["accent"], "#4cc2ff");
     assert_eq!(themes["light"]["bg"], "#f3f3f3");
     assert_eq!(themes["light"]["accent"], "#0067c0");
     assert_eq!(
