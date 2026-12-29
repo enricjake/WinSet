@@ -15,8 +15,10 @@ executable (`WinSet.exe`), with no separate Python installation needed.
 > Safety below.
 
 WinSet is under active development and releases are published as
-prereleases. The current build includes a five-tab interface: **Home,
-Presets, Manual Configuration, Apps (Winget), and History**.
+prereleases. The current build includes a five-tab interface — **Home,
+Presets, Manual Configuration, Apps (Winget), and History** — plus a classic
+top menu bar (**File, Options, View, Tools, Help**) that mirrors the same
+actions and shows live checkmarks for toggle state.
 
 ## ✨ Features at a glance
 
@@ -107,12 +109,7 @@ that count against the description.
 | 🔋 **Battery Saver** | Extend laptop battery life. Limits background apps and forces dark mode to save OLED power. |
 | 🎬 **Media Center** | Optimize for media playback. Disables background notifications and toast popups to ensure uninterrupted viewing. |
 
-> **Known issue:** most *Gaming Mode* entries currently do not match the
-> master setting catalog, so applying it may apply fewer settings than its
-> description suggests (the Game Mode entry itself resolves). The other
-> five built-in presets use self-contained registry entries and are
-> unaffected. Aligning the Gaming entries with the catalog is planned —
-> see Known limitations below.
+All six built-in presets resolve against the master setting catalog.
 
 ### Custom presets
 
@@ -182,20 +179,19 @@ Microsoft Store if the tab reports it missing).
 ## 🌗 Appearance, elevation & system tools
 
 - **Light & dark mode:** the first run follows your Windows app theme;
-  toggle anytime with the ☀/☾ button at the bottom of the sidebar. Your
-  choice is remembered in `%LOCALAPPDATA%\WinSet\ui_settings.json`.
+  toggle anytime with the ☀/☾ button at the bottom of the sidebar or
+  **Options → Dark Mode**. Your choice and the two Winget version toggles
+  are remembered in `%LOCALAPPDATA%\WinSet\ui_settings.json`.
 - **Always administrator:** WinSet relaunches itself elevated on start
   because system settings need admin rights — just approve the Windows UAC
   prompt. A loop guard prevents repeated prompts if elevation fails; if
   relaunch is declined the app continues unelevated and admin-only changes
   will fail.
-- **Home → System Tools** launches Control Panel, Services, MSConfig, Task
-  Manager, Programs & Features, and Network Settings.
-  > **Known issue:** Services, Programs & Features, and Network Settings
-  > may fail to open on some systems (they are spawned directly rather than
-  > via `mmc`/`control.exe`), while the status bar may still claim they
-  > opened. A fix is planned — see
-  > Known limitations below.
+- **Home → System Tools** (also in **Tools**) launches Control Panel,
+  Services, MSConfig, Task Manager, Programs & Features, and Network
+  Settings. Services, Programs & Features, and Network Settings go through
+  their proper hosts (`mmc.exe` / `control.exe`); the status bar only
+  reports “Opened …” when the process actually starts.
 
 ## 🚀 Installation & requirements
 
@@ -270,7 +266,7 @@ Settings and built-in presets under `data/` are embedded with
 | Path | Purpose |
 | --- | --- |
 | `%LOCALAPPDATA%\WinSet\history.db` | Change history (SQLite; same schema as earlier versions). |
-| `%LOCALAPPDATA%\WinSet\ui_settings.json` | UI preferences (theme choice). |
+| `%LOCALAPPDATA%\WinSet\ui_settings.json` | UI preferences (theme choice; Winget version toggles). |
 | `%USERPROFILE%\Documents\WinSet\presets\*.preset.json` | Your custom presets (created by the wizard; drop files here and Refresh). |
 | *chosen path* (`winset_profile.json` by default) | Exported profile (checksum-verified on import; compatible with earlier WinSet exports). |
 | *beside the Winget export* | `installed_apps_with_ids.txt` list; `winget_reinstall_log.txt` for restore failures. |
@@ -284,14 +280,22 @@ schema, Winget JSON/TXT, and the paths above. Changes are additive only.
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+1` … `Ctrl+5` | Switch to Home / Presets / Manual / Apps / History |
+| `Ctrl+E` | Export Profile |
+| `Ctrl+O` | Import Profile |
+| `Ctrl+F` | Focus the sidebar “Find a setting” box |
+| `Ctrl+Shift+E` | Expand all Manual Configuration rows |
+| `Ctrl+Shift+C` | Collapse all Manual Configuration rows |
 
-## 🗓️ Roadmap — next feature: Toolbar (scheduled for tomorrow)
+Shortcuts require their advertised modifiers and do not fire while typing in
+a text field.
 
-> **Status: planned, not in current builds.** Tomorrow's update adds a
-> classic menu **toolbar** across the top of the window — **File, Options,
-> View**, plus Tools and Help — duplicating existing actions through their
-> current code paths (no forked logic), with checkmarks for toggle state.
-> Existing sidebar/Home buttons stay where they are.
+## 🖥️ Menu bar
+
+WinSet has a classic menu **bar** across the top of the window — **File,
+Options, View**, plus **Tools** and **Help** — duplicating existing actions
+through their current code paths (no forked logic), with checkmarks for toggle
+state and disabled batch actions while a background task is running. Existing
+sidebar/Home buttons stay where they are.
 
 ### File
 
@@ -359,16 +363,10 @@ schema, Winget JSON/TXT, and the paths above. Changes are additive only.
 
 ## ⚠️ Known limitations
 
-- **Gaming Mode preset is partially wired** — most entries don't match the
-  master catalog yet, so applying it may change fewer settings than its
-  description suggests (see Presets below). The other five built-in
-  presets apply their self-contained registry entries normally.
-- **Some System Tools launchers may fail silently** — Services, Programs &
-  Features, and Network Settings can fail to open while Home still reports
-  “Opened …”. Launch those tools manually until the launcher fix lands.
 - **Restore points can fail if System Protection is off** (or Windows
   throttles how often points may be created). Batch applies continue after
-  a failed restore point and say so in the status bar — check it.
+  a failed restore point and say so in the status bar — check it. Manual
+  restore-point failures show the underlying error message in the status bar.
 - **Winget features need `winget`** (App Installer). Individual packages
   may fail to restore on a different Windows version; failures are logged
   to `winget_reinstall_log.txt`.

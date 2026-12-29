@@ -1,7 +1,6 @@
 //! Presets tab and profile import selection window.
 
 use crate::app::{ApplyTarget, WinSetApp};
-use crate::data;
 use winset_core::preset::{hydrate_simple, Preset, PresetSetting};
 use winset_core::settings::{Hive, RegistryValueType};
 
@@ -16,12 +15,7 @@ impl WinSetApp {
                 )
                 .clicked()
             {
-                self.wizard = Some(crate::app::WizardState {
-                    name: String::new(),
-                    step2: false,
-                    selected: std::collections::HashSet::new(),
-                    values: std::collections::HashMap::new(),
-                });
+                self.open_preset_wizard();
             }
             if ui
                 .add_sized(
@@ -30,22 +24,13 @@ impl WinSetApp {
                 )
                 .clicked()
             {
-                if data::ensure_user_presets_dir() {
-                    crate::app::open_with_default_app(&data::user_presets_dir());
-                    self.user_presets = data::load_user_presets();
-                    self.status = format!(
-                        "Presets folder opened: {}",
-                        data::user_presets_dir().display()
-                    );
-                } else {
-                    self.status = "Failed to create presets folder.".into();
-                }
+                self.open_presets_folder();
             }
             if ui
                 .add_sized([92.0, 24.0], eframe::egui::Button::new("Refresh"))
                 .clicked()
             {
-                self.user_presets = data::load_user_presets();
+                self.refresh_presets();
             }
         });
         ui.label(

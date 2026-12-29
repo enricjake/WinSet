@@ -7,41 +7,53 @@
       "value": 1,
       "description": "Enable Windows Game Mode"
     },
-    "visual_effects": {
-      "value": 0,
-      "description": "Disable visual effects for maximum performance"
-    },
-    "background_apps": {
-      "value": 0,
-      "description": "Disable background apps"
-    },
-    "power_plan": {
-      "value": "High Performance",
-      "description": "Set power plan to High Performance"
-    },
-    "mouse_acceleration": {
-      "value": 0,
-      "description": "Disable mouse acceleration for precise aiming"
-    },
-    "fullscreen_optimizations": {
-      "value": 0,
-      "description": "Disable fullscreen optimizations"
-    },
-    "xbox_game_bar": {
+    "game_bar___enable": {
       "value": 0,
       "description": "Disable Xbox Game Bar"
     },
-    "xbox_dvr": {
+    "captures___record_in_background": {
       "value": 0,
-      "description": "Disable Xbox DVR recording"
+      "description": "Disable Xbox DVR background recording"
     },
-    "focus_assist": {
+    "visual_effects___adjust_for_best_performance": {
       "value": 2,
-      "description": "Set Focus Assist to priority only"
+      "description": "Adjust visual effects for best performance"
     },
-    "animation_effects": {
+    "transparency_effects": {
       "value": 0,
-      "description": "Disable animation effects"
+      "description": "Disable transparency effects"
+    },
+    "show_windows_contents_while_dragging": {
+      "value": "0",
+      "description": "Disable showing window contents while dragging"
+    },
+    "show_shadows_under_windows": {
+      "value": 0,
+      "description": "Disable shadows under windows"
+    },
+    "show_shadows_under_mouse": {
+      "value": 0,
+      "description": "Disable shadows under mouse"
+    },
+    "save_taskbar_thumbnail_previews": {
+      "value": 0,
+      "description": "Disable taskbar thumbnail previews"
+    },
+    "active_power_plan": {
+      "value": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+      "description": "Set power plan to High Performance"
+    },
+    "mouse___mouse_speed": {
+      "value": "0",
+      "description": "Disable mouse acceleration for precise aiming"
+    },
+    "mouse___mouse_threshold_1": {
+      "value": "0",
+      "description": "Disable mouse acceleration threshold 1"
+    },
+    "mouse___mouse_threshold_2": {
+      "value": "0",
+      "description": "Disable mouse acceleration threshold 2"
     }
   },
   "app": "WinSet"

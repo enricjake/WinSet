@@ -4,14 +4,32 @@
 use crate::data;
 use crate::history::HistoryStore;
 use crate::winget::{self, WingetPackage};
+use eframe::egui::{Button, Context, Key, KeyboardShortcut, Modifiers, Ui, ViewportCommand};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use winset_core::platform::RegistryBackend;
 use winset_core::preset::Preset;
 use winset_core::profile::{Profile, ProfileSetting};
-use winset_core::settings::{load_settings, RegistryValue, Setting};
+use winset_core::settings::{load_settings, Hive, RegistryValue, Setting};
+use winset_core::{CoreError, CoreResult};
+use winset_windows::powershell::PowerShellRunner;
 use winset_windows::registry::WindowsRegistry;
+
+pub(crate) const BUSY_TOOLTIP: &str = "A background task is running. Wait for it to finish.";
+pub(crate) const BUSY_STATUS: &str = "A background task is running. Wait for it to finish.";
+pub(crate) const EXIT_BUSY_STATUS: &str =
+    "Cannot exit while a background task is running. Wait for it to finish.";
+
+/// Home → System Tools launchers (label, executable, arguments).
+pub const SYSTEM_TOOLS: &[(&str, &str, &[&str])] = &[
+    ("Control Panel", "control.exe", &[]),
+    ("Services", "mmc.exe", &["services.msc"]),
+    ("MSConfig", "msconfig.exe", &[]),
+    ("Task Manager", "taskmgr.exe", &[]),
+    ("Programs & Features", "control.exe", &["appwiz.cpl"]),
+    ("Network Settings", "control.exe", &["ncpa.cpl"]),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -93,6 +111,12 @@ pub struct WinSetApp {
     pub winget_pending: Option<WingetImportPending>,
 
     pub profile_import: Option<ProfileImportState>,
+
+    /// Ctrl+F / View → Focus Search requests focus for the sidebar box
+    /// on the next frame it is rendered.
+    pub focus_search: bool,
+    pub show_shortcuts: bool,
+    pub show_about: bool,
 }
 
 pub fn hex_color(hex: &str) -> eframe::egui::Color32 {
@@ -227,7 +251,14 @@ impl WinSetApp {
             current.insert(i, value);
         }
 
-        let saved = winset_core::theme::load_theme_preference(&Self::theme_pref_path());
+        let ui_settings_path = Self::theme_pref_path();
+        let saved = winset_core::theme::load_theme_preference(&ui_settings_path);
+        let winget_include_versions =
+            winset_core::theme::load_bool_preference(&ui_settings_path, "winget_include_versions")
+                .unwrap_or(false);
+        let winget_use_pinned =
+            winset_core::theme::load_bool_preference(&ui_settings_path, "winget_use_pinned")
+                .unwrap_or(false);
         let system_light = winset_windows::apps_use_light_theme().map(|l| if l { 1 } else { 0 });
         let resolved = winset_core::theme::resolve_theme(saved.as_deref(), system_light);
         let dark = resolved == "dark";
@@ -255,10 +286,13 @@ impl WinSetApp {
             selected_history: None,
             pending_revert: None,
             winget_exe: winget::find_winget(),
-            winget_include_versions: false,
-            winget_use_pinned: false,
+            winget_include_versions,
+            winget_use_pinned,
             winget_pending: None,
             profile_import: None,
+            focus_search: false,
+            show_shortcuts: false,
+            show_about: false,
         };
         app.refresh_history();
         app
@@ -284,10 +318,102 @@ impl WinSetApp {
         );
     }
 
+    pub fn set_winget_include_versions(&mut self, value: bool) {
+        self.winget_include_versions = value;
+        winset_core::theme::save_bool_preference(
+            &Self::theme_pref_path(),
+            "winget_include_versions",
+            value,
+        );
+    }
+
+    pub fn set_winget_use_pinned(&mut self, value: bool) {
+        self.winget_use_pinned = value;
+        winset_core::theme::save_bool_preference(
+            &Self::theme_pref_path(),
+            "winget_use_pinned",
+            value,
+        );
+    }
+
+    pub fn switch_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+        if tab == Tab::History {
+            self.refresh_history();
+        }
+    }
+
     pub fn refresh_history(&mut self) {
         if let Ok(store) = HistoryStore::open_default() {
             self.history_rows = store.history(200).unwrap_or_default();
         }
+    }
+
+    pub fn refresh_presets(&mut self) {
+        self.user_presets = data::load_user_presets();
+    }
+
+    /// Create (if needed) and open the user presets folder in Explorer.
+    pub fn open_presets_folder(&mut self) {
+        if !data::ensure_user_presets_dir() {
+            self.status = "Failed to create presets folder.".into();
+            return;
+        }
+        self.refresh_presets();
+        match open_with_default_app(&data::user_presets_dir()) {
+            Ok(()) => {
+                self.status = format!(
+                    "Presets folder opened: {}",
+                    data::user_presets_dir().display()
+                );
+            }
+            Err(e) => self.status = format!("Failed to open presets folder: {e}"),
+        }
+    }
+
+    pub fn open_preset_wizard(&mut self) {
+        self.switch_tab(Tab::Presets);
+        self.wizard = Some(WizardState {
+            name: String::new(),
+            step2: false,
+            selected: HashSet::new(),
+            values: HashMap::new(),
+        });
+    }
+
+    pub fn winget_export_action(&mut self, ctx: &eframe::egui::Context) {
+        self.switch_tab(Tab::Apps);
+        self.winget_export_dialog(ctx);
+    }
+
+    pub fn winget_import_action(&mut self) {
+        self.switch_tab(Tab::Apps);
+        self.winget_import_dialog();
+    }
+
+    pub fn launch_system_tool(&mut self, label: &str, exe: &str, args: &[&str]) {
+        match launch_tool(exe, args) {
+            Ok(()) => self.status = format!("Opened {label}"),
+            Err(e) => self.status = format!("Failed to open {label}: {e}"),
+        }
+    }
+
+    pub fn exit_requested(&mut self, ctx: &eframe::egui::Context) {
+        if self.busy {
+            self.status = EXIT_BUSY_STATUS.into();
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    pub fn expand_all_settings(&mut self) {
+        self.switch_tab(Tab::Manual);
+        self.expanded = (0..self.settings.len()).collect();
+    }
+
+    pub fn collapse_all_settings(&mut self) {
+        self.switch_tab(Tab::Manual);
+        self.expanded.clear();
     }
 
     /// Re-read current values without touching edit buffers or status.
@@ -303,19 +429,31 @@ impl WinSetApp {
         }
     }
 
-    pub fn reload_current_values(&mut self) {
-        let backend = WindowsRegistry;
-        for (i, setting) in self.settings.iter().enumerate() {
-            if let Ok(v) = backend.read_value(setting.hive, &setting.key_path, &setting.value_name)
-            {
-                self.current.insert(i, v);
-            }
-        }
+    /// Drop pending Manual edits after re-reading registry state.
+    pub fn reload_current_values_quiet(&mut self) {
+        self.refresh_current_cache();
         self.edit_text.clear();
         self.choice.clear();
         self.numeric.clear();
         self.edited.clear();
+    }
+
+    pub fn reload_current_values(&mut self) {
+        self.reload_current_values_quiet();
         self.status = "Current values refreshed.".into();
+    }
+
+    /// Home / Options / Tools "Create Restore Point" handler.
+    pub fn create_restore_point(&mut self, ctx: &eframe::egui::Context) {
+        let ctx = ctx.clone();
+        self.spawn_task(&ctx, move |tx| {
+            let _ = tx.send(TaskMsg::Progress("Creating restore point…".into()));
+            match winset_windows::system::create_restore_point("WinSet Manual Restore Point") {
+                Ok(true) => "Restore point created.".to_string(),
+                Ok(false) => "Restore point not created (not administrator).".to_string(),
+                Err(e) => format!("Restore point failed: {e}"),
+            }
+        });
     }
 
     /// Run work on a background thread; progress/done arrive via channel.
@@ -324,6 +462,7 @@ impl WinSetApp {
         F: FnOnce(Sender<TaskMsg>) -> String + Send + 'static,
     {
         if self.busy {
+            self.status = BUSY_STATUS.into();
             return;
         }
         self.busy = true;
@@ -369,10 +508,14 @@ impl WinSetApp {
         let Some(setting) = self.settings.get(index).cloned() else {
             return;
         };
-        let backend = WindowsRegistry;
         let old = self.current.get(&index).cloned().unwrap_or(None);
-        let result =
-            backend.write_value(setting.hive, &setting.key_path, &setting.value_name, &value);
+        let result = apply_registry_value(
+            &setting.id,
+            setting.hive,
+            &setting.key_path,
+            &setting.value_name,
+            &value,
+        );
         let success = result.is_ok();
         if let Ok(store) = HistoryStore::open_default() {
             let old_text = winset_core::value_text::format_optional(&old);
@@ -428,7 +571,8 @@ impl WinSetApp {
                     .read_value(target.hive, &target.key_path, &target.value_name)
                     .ok()
                     .flatten();
-                let result = backend.write_value(
+                let result = apply_registry_value(
+                    &target.id,
                     target.hive,
                     &target.key_path,
                     &target.value_name,
@@ -538,50 +682,366 @@ impl WinSetApp {
             Err(e) => self.status = format!("Import failed: {e}"),
         }
     }
+
+    fn menu_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        eframe::egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if menu_item(ui, "Export Profile…", Some("Ctrl+E")) {
+                    ui.close();
+                    self.export_profile_dialog();
+                }
+                if menu_item(ui, "Import Profile…", Some("Ctrl+O")) {
+                    ui.close();
+                    self.import_profile_dialog();
+                }
+                if menu_item_enabled(ui, "Export Winget Apps…", None, !self.busy) {
+                    ui.close();
+                    self.winget_export_action(&ctx);
+                }
+                if menu_item_enabled(ui, "Import Winget Apps…", None, !self.busy) {
+                    ui.close();
+                    self.winget_import_action();
+                }
+                if menu_item(ui, "Create Custom Preset…", None) {
+                    ui.close();
+                    self.open_preset_wizard();
+                }
+                if menu_item(ui, "Open Presets Folder", None) {
+                    ui.close();
+                    self.open_presets_folder();
+                }
+                ui.separator();
+                if menu_item(ui, "Exit", None) {
+                    ui.close();
+                    self.exit_requested(&ctx);
+                }
+            });
+            ui.menu_button("Options", |ui| {
+                if menu_check(ui, "Dark Mode", self.dark) {
+                    ui.close();
+                    self.toggle_theme(&ctx);
+                }
+                if menu_item_enabled(ui, "Create Restore Point…", None, !self.busy) {
+                    ui.close();
+                    self.create_restore_point(&ctx);
+                }
+                if menu_item(ui, "Refresh Current Values", None) {
+                    ui.close();
+                    self.reload_current_values();
+                }
+                if menu_item(ui, "Refresh Presets", None) {
+                    ui.close();
+                    self.refresh_presets();
+                }
+                if menu_item(ui, "Refresh History", None) {
+                    ui.close();
+                    self.refresh_history();
+                }
+                ui.separator();
+                if menu_check(
+                    ui,
+                    "Pin exact versions on Winget export",
+                    self.winget_include_versions,
+                ) {
+                    ui.close();
+                    let value = !self.winget_include_versions;
+                    self.set_winget_include_versions(value);
+                }
+                if menu_check(
+                    ui,
+                    "Use pinned versions on Winget import",
+                    self.winget_use_pinned,
+                ) {
+                    ui.close();
+                    let value = !self.winget_use_pinned;
+                    self.set_winget_use_pinned(value);
+                }
+            });
+            ui.menu_button("View", |ui| {
+                for (label, shortcut, tab) in [
+                    ("Home", "Ctrl+1", Tab::Home),
+                    ("Presets", "Ctrl+2", Tab::Presets),
+                    ("Manual Configuration", "Ctrl+3", Tab::Manual),
+                    ("Apps (Winget)", "Ctrl+4", Tab::Apps),
+                    ("History", "Ctrl+5", Tab::History),
+                ] {
+                    if menu_radio(ui, label, shortcut, self.tab == tab) {
+                        ui.close();
+                        self.switch_tab(tab);
+                    }
+                }
+                ui.separator();
+                if menu_item(ui, "Focus Search", Some("Ctrl+F")) {
+                    ui.close();
+                    self.focus_search = true;
+                }
+                if menu_item(ui, "Expand All Settings", Some("Ctrl+Shift+E")) {
+                    ui.close();
+                    self.expand_all_settings();
+                }
+                if menu_item(ui, "Collapse All Settings", Some("Ctrl+Shift+C")) {
+                    ui.close();
+                    self.collapse_all_settings();
+                }
+            });
+            ui.menu_button("Tools", |ui| {
+                if menu_item_enabled(ui, "Create Restore Point…", None, !self.busy) {
+                    ui.close();
+                    self.create_restore_point(&ctx);
+                }
+                if menu_item(ui, "Export Profile…", None) {
+                    ui.close();
+                    self.export_profile_dialog();
+                }
+                if menu_item(ui, "Import Profile…", None) {
+                    ui.close();
+                    self.import_profile_dialog();
+                }
+                if menu_item_enabled(ui, "Backup Winget Apps…", None, !self.busy) {
+                    ui.close();
+                    self.winget_export_action(&ctx);
+                }
+                if menu_item_enabled(ui, "Restore Winget Apps…", None, !self.busy) {
+                    ui.close();
+                    self.winget_import_action();
+                }
+                ui.separator();
+                for &(label, exe, args) in SYSTEM_TOOLS {
+                    if menu_item(ui, label, None) {
+                        ui.close();
+                        self.launch_system_tool(label, exe, args);
+                    }
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if menu_item(ui, "Keyboard Shortcuts", None) {
+                    ui.close();
+                    self.show_shortcuts = true;
+                }
+                if menu_item(ui, "About WinSet", None) {
+                    ui.close();
+                    self.show_about = true;
+                }
+            });
+        });
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &Context) {
+        let ctrl = Modifiers::COMMAND;
+        let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let consume = |modifiers: Modifiers, key: Key| {
+            ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)))
+        };
+
+        if consume(ctrl, Key::F) {
+            self.focus_search = true;
+        }
+        if ctx.text_edit_focused() {
+            return;
+        }
+        // Most specific first: consume_key ignores extra Shift/Alt when
+        // the pattern does not require them.
+        if consume(ctrl_shift, Key::E) {
+            self.expand_all_settings();
+        } else if consume(ctrl, Key::E) {
+            self.export_profile_dialog();
+        }
+        if consume(ctrl_shift, Key::C) {
+            self.collapse_all_settings();
+        }
+        if consume(ctrl, Key::O) {
+            self.import_profile_dialog();
+        }
+        for (key, tab) in [
+            (Key::Num1, Tab::Home),
+            (Key::Num2, Tab::Presets),
+            (Key::Num3, Tab::Manual),
+            (Key::Num4, Tab::Apps),
+            (Key::Num5, Tab::History),
+        ] {
+            if consume(ctrl, key) {
+                self.switch_tab(tab);
+            }
+        }
+    }
+
+    fn shortcuts_window(&mut self, ctx: &Context) {
+        if !self.show_shortcuts {
+            return;
+        }
+        let mut open = true;
+        eframe::egui::Window::new("Keyboard Shortcuts")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                eframe::egui::Grid::new("shortcuts_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 6.0])
+                    .show(ui, |ui| {
+                        for (keys, action) in [
+                            ("Ctrl+1", "Home"),
+                            ("Ctrl+2", "Presets"),
+                            ("Ctrl+3", "Manual Configuration"),
+                            ("Ctrl+4", "Apps (Winget)"),
+                            ("Ctrl+5", "History"),
+                            ("Ctrl+E", "Export Profile"),
+                            ("Ctrl+O", "Import Profile"),
+                            ("Ctrl+F", "Focus Search"),
+                            ("Ctrl+Shift+E", "Expand All Settings"),
+                            ("Ctrl+Shift+C", "Collapse All Settings"),
+                        ] {
+                            ui.label(eframe::egui::RichText::new(keys).strong());
+                            ui.label(action);
+                            ui.end_row();
+                        }
+                    });
+            });
+        self.show_shortcuts = open;
+    }
+
+    fn about_window(&mut self, ctx: &Context) {
+        if !self.show_about {
+            return;
+        }
+        let mut open = true;
+        eframe::egui::Window::new("About WinSet")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.add(eframe::egui::Label::new(
+                    eframe::egui::RichText::new("WinSet").strong().size(20.0),
+                ));
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.label(
+                    "Windows Configuration Toolkit — backup, restore, and optimize your Windows experience.",
+                );
+            });
+        self.show_about = open;
+    }
 }
 
-pub fn open_with_default_app(path: &Path) {
+pub fn open_with_default_app(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         // `Command::new(path)` cannot spawn a directory. explorer.exe
         // opens folders (and hands files to their default handler).
-        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+        std::process::Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
+        Err(format!(
+            "opening {} is not supported on this platform",
+            path.display()
+        ))
     }
 }
 
-pub fn launch_tool(tool: &str) {
+/// Launch one of the Home → System Tools entries by executable
+/// (so `.msc`/`.cpl` files go through the right host: `mmc.exe`,
+/// `control.exe`). Reports a spawn failure instead of claiming success.
+pub fn launch_tool(exe: &str, args: &[&str]) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new(tool).spawn();
+        std::process::Command::new(exe)
+            .args(args)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
-        let _ = tool;
+        let _ = (exe, args);
+        Err("not supported on this platform".to_string())
     }
+}
+
+/// Write a registry target, except the active power plan: its
+/// `ActivePowerScheme` value can be read-only on Server SKUs, so use
+/// the supported `powercfg /setactive` command instead. History
+/// logging still uses the typed value and the existing registry path.
+pub(crate) fn apply_registry_value(
+    setting_id: &str,
+    hive: Hive,
+    key_path: &str,
+    value_name: &str,
+    value: &RegistryValue,
+) -> CoreResult<()> {
+    if setting_id == "active_power_plan" || value_name.eq_ignore_ascii_case("ActivePowerScheme") {
+        return match value {
+            RegistryValue::Sz(guid) => PowerShellRunner::default().set_power_plan(guid),
+            _ => Err(CoreError::Validation(
+                "Active power plan must be a GUID string".into(),
+            )),
+        };
+    }
+    WindowsRegistry.write_value(hive, key_path, value_name, value)
+}
+
+fn menu_item(ui: &mut Ui, label: &str, shortcut: Option<&str>) -> bool {
+    let mut button = Button::new(label);
+    if let Some(shortcut) = shortcut {
+        button = button.shortcut_text(shortcut);
+    }
+    ui.add(button).clicked()
+}
+
+fn menu_item_enabled(ui: &mut Ui, label: &str, shortcut: Option<&str>, enabled: bool) -> bool {
+    let mut button = Button::new(label);
+    if let Some(shortcut) = shortcut {
+        button = button.shortcut_text(shortcut);
+    }
+    let response = ui.add_enabled(enabled, button);
+    let response = if enabled {
+        response
+    } else {
+        response.on_disabled_hover_text(BUSY_TOOLTIP)
+    };
+    response.clicked()
+}
+
+fn menu_check(ui: &mut Ui, label: &str, checked: bool) -> bool {
+    let text = if checked {
+        format!("✓ {label}")
+    } else {
+        format!("   {label}")
+    };
+    ui.add(Button::new(text).selected(checked)).clicked()
+}
+
+fn menu_radio(ui: &mut Ui, label: &str, shortcut: &str, selected: bool) -> bool {
+    let marker = if selected { "●" } else { "○" };
+    ui.add(Button::new(format!("{marker} {label}")).shortcut_text(shortcut))
+        .clicked()
 }
 
 impl eframe::App for WinSetApp {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.busy {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.status = EXIT_BUSY_STATUS.into();
+        }
+    }
+
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_tasks(ui.ctx());
 
-        for (key, tab) in [
-            (eframe::egui::Key::Num1, Tab::Home),
-            (eframe::egui::Key::Num2, Tab::Presets),
-            (eframe::egui::Key::Num3, Tab::Manual),
-            (eframe::egui::Key::Num4, Tab::Apps),
-            (eframe::egui::Key::Num5, Tab::History),
-        ] {
-            if ui.ctx().input(|i| i.key_pressed(key)) {
-                self.tab = tab;
-                if tab == Tab::History {
-                    self.refresh_history();
-                }
-            }
-        }
+        let ctx = ui.ctx().clone();
+        self.handle_shortcuts(&ctx);
+
+        let menu_frame = eframe::egui::Frame::side_top_panel(ui.style())
+            .inner_margin(eframe::egui::Margin::symmetric(8, 2));
+        eframe::egui::Panel::top("menu_bar")
+            .frame(menu_frame)
+            .show(ui, |ui| {
+                self.menu_bar(ui);
+            });
 
         let nav_frame = eframe::egui::Frame::side_top_panel(ui.style())
             .fill(palette(self.dark, "surface_alt"))
@@ -603,11 +1063,16 @@ impl eframe::App for WinSetApp {
                 ui.add_space(14.0);
                 let search_resp = ui.add(
                     eframe::egui::TextEdit::singleline(&mut self.search)
+                        .id(eframe::egui::Id::unique("sidebar_search"))
                         .hint_text("Find a setting")
                         .desired_width(nav_width),
                 );
+                if self.focus_search {
+                    search_resp.request_focus();
+                    self.focus_search = false;
+                }
                 if search_resp.changed() && !self.search.is_empty() {
-                    self.tab = Tab::Manual;
+                    self.switch_tab(Tab::Manual);
                 }
                 ui.add_space(12.0);
                 for (tab, icon, label, hint) in [
@@ -628,10 +1093,7 @@ impl eframe::App for WinSetApp {
                         eframe::egui::Button::selectable(selected, format!("{icon}  {label}")),
                     );
                     if response.clicked() {
-                        self.tab = tab;
-                        if tab == Tab::History {
-                            self.refresh_history();
-                        }
+                        self.switch_tab(tab);
                     }
                     response.on_hover_text(hint);
                 }
@@ -707,6 +1169,8 @@ impl eframe::App for WinSetApp {
         self.profile_import_window(ui.ctx());
         self.preset_wizard_window(ui.ctx());
         self.winget_selection_window(ui.ctx());
+        self.shortcuts_window(ui.ctx());
+        self.about_window(ui.ctx());
     }
 }
 
@@ -764,17 +1228,7 @@ impl WinSetApp {
                             )
                             .clicked()
                         {
-                            let ctx = ui.ctx().clone();
-                            self.spawn_task(&ctx, move |tx| {
-                                let _ = tx.send(TaskMsg::Progress("Creating restore point…".into()));
-                                match winset_windows::system::create_restore_point(
-                                    "WinSet Manual Restore Point",
-                                ) {
-                                    Ok(true) => "Restore point created.".to_string(),
-                                    Ok(false) => "Restore point not created (not administrator).".to_string(),
-                                    Err(e) => format!("Restore point failed: {e}"),
-                                }
-                            });
+                            self.create_restore_point(ui.ctx());
                         }
                         if ui
                             .add_sized(
@@ -783,8 +1237,7 @@ impl WinSetApp {
                             )
                             .clicked()
                         {
-                            self.tab = Tab::Apps;
-                            self.winget_export_dialog(ui.ctx());
+                            self.winget_export_action(ui.ctx());
                         }
                         if ui
                             .add_sized(
@@ -793,8 +1246,7 @@ impl WinSetApp {
                             )
                             .clicked()
                         {
-                            self.tab = Tab::Apps;
-                            self.winget_import_dialog();
+                            self.winget_import_action();
                         }
                         // Match the six-row System Tools card height.
                         ui.add_space(32.0 + ui.spacing().item_spacing.y);
@@ -802,14 +1254,7 @@ impl WinSetApp {
                     let _ = card_frame(fill, stroke).show(&mut cols[1], |ui| {
                         ui.set_width(ui.available_width());
                         section_heading(ui, "System Tools", 14.0);
-                        for (label, tool) in [
-                            ("Control Panel", "control"),
-                            ("Services", "services.msc"),
-                            ("MSConfig", "msconfig.exe"),
-                            ("Task Manager", "taskmgr"),
-                            ("Programs & Features", "appwiz.cpl"),
-                            ("Network Settings", "ncpa.cpl"),
-                        ] {
+                        for &(label, exe, args) in SYSTEM_TOOLS {
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 32.0],
@@ -817,8 +1262,7 @@ impl WinSetApp {
                                 )
                                 .clicked()
                             {
-                                launch_tool(tool);
-                                self.status = format!("Opened {tool}");
+                                self.launch_system_tool(label, exe, args);
                             }
                         }
                     });

@@ -2,7 +2,7 @@
 //! Ported from `src/gui/theme.py`; values must stay in sync until the
 //! Python GUI is deleted at cutover.
 
-use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -97,27 +97,120 @@ pub fn resolve_theme(saved: Option<&str>, system_light: Option<i64>) -> &'static
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct ThemePreference {
-    theme: Option<String>,
+fn read_settings_map(path: &Path) -> Map<String, Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default()
 }
 
-pub fn load_theme_preference(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let parsed: ThemePreference = serde_json::from_str(&text).ok()?;
-    parsed.theme.filter(|t| is_valid_theme(t))
-}
-
-pub fn save_theme_preference(path: &Path, theme: &str) -> bool {
-    if !is_valid_theme(theme) {
-        return false;
-    }
+fn write_settings_map(path: &Path, map: &Map<String, Value>) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
     if std::fs::create_dir_all(parent).is_err() {
         return false;
     }
-    let body = serde_json::json!({ "theme": theme }).to_string();
+    let Ok(body) = serde_json::to_string(&Value::Object(map.clone())) else {
+        return false;
+    };
     std::fs::write(path, body).is_ok()
+}
+
+/// Update one key in `ui_settings.json`, preserving every other key
+/// (theme, other toggles, and any unknown keys written by other tools).
+fn save_setting_value(path: &Path, key: &str, value: Value) -> bool {
+    let mut map = read_settings_map(path);
+    map.insert(key.to_string(), value);
+    write_settings_map(path, &map)
+}
+
+pub fn load_theme_preference(path: &Path) -> Option<String> {
+    read_settings_map(path)
+        .get("theme")
+        .and_then(Value::as_str)
+        .filter(|t| is_valid_theme(t))
+        .map(str::to_string)
+}
+
+pub fn save_theme_preference(path: &Path, theme: &str) -> bool {
+    if !is_valid_theme(theme) {
+        return false;
+    }
+    save_setting_value(path, "theme", Value::String(theme.to_string()))
+}
+
+/// Read a boolean UI preference from `ui_settings.json`. Missing or
+/// non-boolean values return `None` so callers can apply their default.
+pub fn load_bool_preference(path: &Path, key: &str) -> Option<bool> {
+    read_settings_map(path).get(key).and_then(Value::as_bool)
+}
+
+/// Persist a boolean UI preference additively (keeps theme and unknown keys).
+pub fn save_bool_preference(path: &Path, key: &str, value: bool) -> bool {
+    if key.is_empty() || key == "theme" {
+        return false;
+    }
+    save_setting_value(path, key, Value::Bool(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_path(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("winset-theme-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("ui_settings.json")
+    }
+
+    #[test]
+    fn additive_preferences_preserve_unknown_keys() {
+        let path = temp_path("additive");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"theme":"dark","custom_key":{"nested":1},"winget_use_pinned":true}"#,
+        )
+        .unwrap();
+
+        assert!(save_theme_preference(&path, "light"));
+        assert_eq!(load_theme_preference(&path).as_deref(), Some("light"));
+        assert_eq!(load_bool_preference(&path, "winget_use_pinned"), Some(true));
+
+        assert!(save_bool_preference(&path, "winget_include_versions", true));
+        assert_eq!(
+            load_bool_preference(&path, "winget_include_versions"),
+            Some(true)
+        );
+        assert_eq!(load_theme_preference(&path).as_deref(), Some("light"));
+
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["custom_key"]["nested"], 1);
+        assert_eq!(saved["theme"], "light");
+        assert_eq!(saved["winget_use_pinned"], true);
+        assert_eq!(saved["winget_include_versions"], true);
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn missing_or_invalid_preferences_fall_back_to_none() {
+        let path = temp_path("missing");
+        assert_eq!(load_theme_preference(&path), None);
+        assert_eq!(load_bool_preference(&path, "winget_use_pinned"), None);
+
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"theme":"bogus","winget_use_pinned":"yes"}"#).unwrap();
+        assert_eq!(load_theme_preference(&path), None);
+        assert_eq!(load_bool_preference(&path, "winget_use_pinned"), None);
+        assert!(!save_theme_preference(&path, "bogus"));
+        assert!(!save_bool_preference(&path, "theme", true));
+        assert!(!save_bool_preference(&path, "", true));
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 }

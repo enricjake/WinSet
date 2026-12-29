@@ -5,7 +5,6 @@ use crate::app::{ApplyTarget, WinSetApp};
 use crate::manual::parse_typed_text;
 use std::collections::BTreeMap;
 use winset_core::profile::{Profile, ProfileSetting};
-use winset_core::settings::RegistryValue;
 
 impl WinSetApp {
     pub fn preset_wizard_window(&mut self, ctx: &eframe::egui::Context) {
@@ -247,8 +246,6 @@ impl WinSetApp {
         match std::fs::write(&path, profile.to_json_string()) {
             Ok(()) => {
                 self.user_presets = crate::data::load_user_presets();
-                // Silence unused warning path: RegistryValue used via to_json.
-                let _: Option<RegistryValue> = None;
                 format!("Preset saved to {}.", path.display())
             }
             Err(e) => format!("Failed to save preset: {e}"),

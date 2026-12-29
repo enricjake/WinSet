@@ -97,10 +97,72 @@ fn gaming_preset_parses_as_simplified_entries() {
         .values()
         .all(|s| matches!(s, PresetSetting::Simple { .. })));
 
-    // Hydration runs (unknown keys are skipped, as in Python); it
-    // must not panic on real preset data.
+    // Every Gaming Mode key must match a real master setting and
+    // decode to a typed registry value.
     let masters = load_settings(SETTINGS_JSON).unwrap();
-    let _resolved = hydrate_simple(&preset.settings, &masters);
+    let resolved = hydrate_simple(&preset.settings, &masters);
+    assert_eq!(
+        resolved.len(),
+        preset.settings.len(),
+        "gaming preset keys must all resolve against settings.json"
+    );
+    for entry in &resolved {
+        assert!(
+            entry.decoded_value().unwrap().is_some(),
+            "gaming preset value for '{}' must decode",
+            entry.setting.id
+        );
+    }
+}
+
+#[test]
+fn all_builtin_presets_resolve_and_decode() {
+    let masters = load_settings(SETTINGS_JSON).unwrap();
+    let presets = [
+        ("gaming", GAMING_PRESET),
+        (
+            "developer",
+            include_str!("../../../data/presets/developer.preset.json"),
+        ),
+        (
+            "privacy",
+            include_str!("../../../data/presets/privacy.preset.json"),
+        ),
+        (
+            "performance",
+            include_str!("../../../data/presets/performance.preset.json"),
+        ),
+        ("battery", BATTERY_PRESET),
+        (
+            "media",
+            include_str!("../../../data/presets/media.preset.json"),
+        ),
+    ];
+    for (name, text) in presets {
+        let value: JsonValue = serde_json::from_str(text).unwrap();
+        let preset = Preset::from_value(&value).unwrap();
+        let rich_ok = preset
+            .settings
+            .values()
+            .filter(|entry| match entry {
+                PresetSetting::Rich(ps) => ps.decoded_value().unwrap().is_some(),
+                PresetSetting::Simple { .. } => false,
+            })
+            .count();
+        let resolved = hydrate_simple(&preset.settings, &masters);
+        for entry in &resolved {
+            assert!(
+                entry.decoded_value().unwrap().is_some(),
+                "{name}: value for '{}' must decode",
+                entry.setting.id
+            );
+        }
+        assert_eq!(
+            rich_ok + resolved.len(),
+            preset.settings.len(),
+            "{name}: every preset entry must resolve and decode"
+        );
+    }
 }
 
 #[test]

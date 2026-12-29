@@ -32,10 +32,16 @@ impl WinSetApp {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             crate::app::section_heading(ui, "Backup Apps", 14.0);
-            ui.checkbox(
-                &mut self.winget_include_versions,
-                "Pin exact installed versions (--include-versions) — may not restore on newer Windows",
-            );
+            if ui
+                .checkbox(
+                    &mut self.winget_include_versions,
+                    "Pin exact installed versions (--include-versions) — may not restore on newer Windows",
+                )
+                .changed()
+            {
+                let value = self.winget_include_versions;
+                self.set_winget_include_versions(value);
+            }
             if ui
                 .add_sized(
                     [220.0, 24.0],
@@ -43,7 +49,7 @@ impl WinSetApp {
                 )
                 .clicked()
             {
-                self.winget_export_dialog(ui.ctx());
+                self.winget_export_action(ui.ctx());
             }
             ui.label(
                 "Writes the winget export JSON you choose, plus installed_apps_with_ids.txt next to it.",
@@ -58,15 +64,21 @@ impl WinSetApp {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             crate::app::section_heading(ui, "Restore Apps", 14.0);
-            ui.checkbox(
-                &mut self.winget_use_pinned,
-                "Use pinned versions from the backup (default: install latest)",
-            );
+            if ui
+                .checkbox(
+                    &mut self.winget_use_pinned,
+                    "Use pinned versions from the backup (default: install latest)",
+                )
+                .changed()
+            {
+                let value = self.winget_use_pinned;
+                self.set_winget_use_pinned(value);
+            }
             if ui
                 .add_sized([220.0, 24.0], eframe::egui::Button::new("Import Apps…"))
                 .clicked()
             {
-                self.winget_import_dialog();
+                self.winget_import_action();
             }
             ui.label(
                 "Accepts a winget export .json or an installed_apps_with_ids.txt list. You can check/uncheck which apps to install; a restore point is created first. Failures are written to winget_reinstall_log.txt beside the file.",
@@ -218,10 +230,16 @@ impl WinSetApp {
                         }
                     }
                 });
-            ui.checkbox(
-                &mut self.winget_use_pinned,
-                "Use pinned versions from the backup (default: latest)",
-            );
+            if ui
+                .checkbox(
+                    &mut self.winget_use_pinned,
+                    "Use pinned versions from the backup (default: latest)",
+                )
+                .changed()
+            {
+                let value = self.winget_use_pinned;
+                self.set_winget_use_pinned(value);
+            }
             ui.horizontal(|ui| {
                 if ui.button("Cancel").clicked() {
                     keep_open = false;
@@ -262,12 +280,9 @@ impl WinSetApp {
         let ignore_versions = !self.winget_use_pinned;
         let count = selected.len();
         self.spawn_task(ctx, move |tx| {
-            let _ctx = ();
-            let send_ctx = tx.clone();
-            let progress = move |msg: String| {
-                let _ = send_ctx.send(TaskMsg::Progress(msg));
+            let mut progress = move |msg: String| {
+                let _ = tx.send(TaskMsg::Progress(msg));
             };
-            let mut progress = progress;
             // Restore point first (mirrors Python GUI flow).
             let restored =
                 winset_windows::system::create_restore_point("WinSet Before Winget Import")

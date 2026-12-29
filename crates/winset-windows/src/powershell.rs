@@ -113,7 +113,8 @@ impl PowerShellRunner {
         if status.success() {
             Ok(stdout_text)
         } else {
-            let detail = String::from_utf8_lossy(&stderr).trim().to_string();
+            let raw = String::from_utf8_lossy(&stderr);
+            let detail = sanitize_error_text(&raw);
             Err(CoreError::Platform(if detail.is_empty() {
                 format!("PowerShell exited with status {status}")
             } else {
@@ -175,9 +176,134 @@ impl PowerShellRunner {
     }
 }
 
+/// PowerShell `-EncodedCommand` failures arrive as CLIXML
+/// (`#< CLIXML ... <S S="Error">...`) on stderr. Reduce that to the
+/// readable error text so status bars never show raw XML/escapes.
+pub(crate) fn sanitize_error_text(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if !trimmed.contains("<Objs") && !trimmed.contains("#< CLIXML") {
+        return trimmed.to_string();
+    }
+
+    const OPEN: &str = "<S S=\"Error\">";
+    let mut pieces = Vec::new();
+    let mut rest = trimmed;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(end) = after.find("</S>") else {
+            break;
+        };
+        pieces.push(decode_clixml_text(&after[..end]));
+        rest = &after[end + 4..];
+    }
+
+    let mut lines = Vec::new();
+    for piece in &pieces {
+        for line in piece.lines() {
+            let line = line.trim();
+            if line.is_empty() || is_clixml_noise_line(line) {
+                continue;
+            }
+            lines.push(line.to_string());
+        }
+    }
+    if lines.is_empty() {
+        let stripped = strip_xml_tags(trimmed);
+        let lines: Vec<&str> = stripped
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !is_clixml_noise_line(line))
+            .collect();
+        if lines.is_empty() {
+            return collapse_whitespace(&stripped);
+        }
+        return collapse_whitespace(&lines.join(" "));
+    }
+    collapse_whitespace(&lines.join(" "))
+}
+
+fn is_clixml_noise_line(line: &str) -> bool {
+    line.starts_with("At line:")
+        || line.starts_with('+')
+        || line.starts_with("CategoryInfo")
+        || line.starts_with("FullyQualifiedErrorId")
+        || line.starts_with("FatalErrorId")
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn decode_clixml_text(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut decoded = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'_' && i + 7 <= bytes.len() && bytes[i + 1] == b'x' && bytes[i + 6] == b'_'
+        {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 6]) {
+                if let Ok(code) = u32::from_str_radix(hex, 16) {
+                    if let Some(ch) = char::from_u32(code) {
+                        decoded.push(ch);
+                        i += 7;
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Some(ch) = input[i..].chars().next() {
+            decoded.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    decoded
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn strip_xml_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    decode_clixml_text(&out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitizes_clixml_restore_point_errors() {
+        let raw = "#< CLIXML\r\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><S S=\"Error\">Checkpoint-Computer : System restore is disabled on this system._x000D__x000A_At line:1 char:1_x000D__x000A_+ Checkpoint-Computer -Description &quot;WinSet&quot; -ErrorAction Stop_x000D__x000A_+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~_x000D__x000A_    + CategoryInfo          : OperationStopped: (:) [Checkpoint-Computer], InvalidOperationException_x000D__x000A_    + FullyQualifiedErrorId : SystemRestoreDisabledException_x000D__x000A_ </S></Objs>";
+        let cleaned = sanitize_error_text(raw);
+        assert_eq!(
+            cleaned,
+            "Checkpoint-Computer : System restore is disabled on this system."
+        );
+        assert!(!cleaned.contains("CLIXML"));
+        assert!(!cleaned.contains("_x000D_"));
+    }
+
+    #[test]
+    fn plain_errors_are_preserved() {
+        assert_eq!(sanitize_error_text("  plain failure \r\n"), "plain failure");
+        assert_eq!(sanitize_error_text("   "), "");
+    }
 
     #[test]
     fn validation_runs_before_spawn() {

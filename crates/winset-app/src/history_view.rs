@@ -164,9 +164,14 @@ impl WinSetApp {
                 winset_core::value_text::parse_value_text(value_type, text)
                     .map_err(|e| e.to_string())
                     .and_then(|value| {
-                        backend
-                            .write_value(hive, &row.key_path, &row.value_name, &value)
-                            .map_err(|e| e.to_string())
+                        crate::app::apply_registry_value(
+                            &row.setting_id,
+                            hive,
+                            &row.key_path,
+                            &row.value_name,
+                            &value,
+                        )
+                        .map_err(|e| e.to_string())
                     })
             }
         };
@@ -196,19 +201,5 @@ impl WinSetApp {
             }
             Err(e) => self.status = format!("Revert failed: {e}"),
         }
-    }
-
-    fn reload_current_values_quiet(&mut self) {
-        let backend = WindowsRegistry;
-        for (i, setting) in self.settings.iter().enumerate() {
-            if let Ok(v) = backend.read_value(setting.hive, &setting.key_path, &setting.value_name)
-            {
-                self.current.insert(i, v);
-            }
-        }
-        self.edit_text.clear();
-        self.choice.clear();
-        self.numeric.clear();
-        self.edited.clear();
     }
 }
